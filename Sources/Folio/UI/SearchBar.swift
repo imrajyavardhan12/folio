@@ -7,7 +7,7 @@ struct SearchBar: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: state.isSearching ? "ellipsis.magnifyingglass" : "magnifyingglass")
+                Image(systemName: state.isSearching ? "magnifyingglass.circle" : "magnifyingglass")
                     .foregroundStyle(.secondary)
                 Text(searchStatus)
                     .font(.system(size: 12, weight: .medium))
