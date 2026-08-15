@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import PDFKit
-import SwiftUI
 
 @MainActor
 private final class FormMonitorTimerTarget: NSObject {
@@ -264,7 +263,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         )
         panel.title = "Draw Signature"
         panel.isFloatingPanel = true
-        panel.contentView = NSHostingView(rootView: SignatureSheetView(
+        panel.contentView = SignaturePanelView(
             onCancel: { [weak window, weak panel] in
                 guard let window, let panel else { return }
                 window.endSheet(panel)
@@ -274,7 +273,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
                 window.endSheet(panel)
                 self.insertSignature(drawing, on: page, in: document, pdfView: pdfView)
             }
-        ))
+        )
         window.beginSheet(panel, completionHandler: nil)
     }
 
