@@ -42,10 +42,10 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             self.document = document
             appliedReadingMode = nil
             appliedZoomMode = nil
-            NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: pdfView)
-            NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged), name: .PDFViewScaleChanged, object: pdfView)
-            NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: .PDFViewSelectionChanged, object: pdfView)
-            NotificationCenter.default.addObserver(self, selector: #selector(annotationHit), name: .PDFViewAnnotationHit, object: pdfView)
+            NotificationCenter.default.addObserver(self, selector: #selector(pageChanged(_:)), name: .PDFViewPageChanged, object: pdfView)
+            NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged(_:)), name: .PDFViewScaleChanged, object: pdfView)
+            NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged(_:)), name: .PDFViewSelectionChanged, object: pdfView)
+            NotificationCenter.default.addObserver(self, selector: #selector(annotationHit(_:)), name: .PDFViewAnnotationHit, object: pdfView)
         }
 
         if pdfView.document !== document.pdfDocument {
@@ -206,6 +206,10 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             addNote(to: document, pdfView: pdfView)
             return
         }
+        if tool == .text {
+            addTextBox(to: document, pdfView: pdfView)
+            return
+        }
         guard let selection = pdfView.currentSelection, !(selection.string ?? "").isEmpty else {
             NSSound.beep()
             return
@@ -223,7 +227,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         case .strikeOut:
             subtype = .strikeOut
             color = .systemRed
-        case .note:
+        case .text, .note:
             return
         }
 
@@ -241,6 +245,33 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             }
         }
         pdfView.clearSelection()
+        pdfView.layoutDocumentView()
+    }
+
+    private func addTextBox(to document: PDFEditorDocument, pdfView: PDFView) {
+        guard let page = pdfView.currentPage else { return }
+        let alert = NSAlert()
+        alert.messageText = "Add Text Box"
+        alert.informativeText = "Write text to place on this page."
+        alert.addButton(withTitle: "Add")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: "")
+        field.placeholderString = "Text"
+        field.frame.size = NSSize(width: 300, height: 24)
+        alert.accessoryView = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let contents = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !contents.isEmpty else { return }
+        let pageBounds = page.bounds(for: .cropBox)
+        let box = CGRect(x: pageBounds.minX + 40, y: pageBounds.midY, width: min(360, pageBounds.width - 80), height: 44)
+        document.performMutation(named: "Add Text Box") {
+            let annotation = PDFAnnotation(bounds: box, forType: .freeText, withProperties: nil)
+            annotation.contents = contents
+            annotation.font = NSFont.systemFont(ofSize: 14)
+            annotation.fontColor = .labelColor
+            annotation.color = .clear
+            page.addAnnotation(annotation)
+        }
         pdfView.layoutDocumentView()
     }
 
@@ -284,13 +315,13 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         }
     }
 
-    @objc private func pageChanged() {
+    @objc private func pageChanged(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
             self?.syncCurrentPage()
         }
     }
 
-    @objc private func scaleChanged() {
+    @objc private func scaleChanged(_ notification: Notification) {
         guard let pdfView else { return }
         DispatchQueue.main.async { [weak self, weak pdfView] in
             guard let self, let pdfView else { return }
@@ -298,12 +329,13 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         }
     }
 
-    @objc private func selectionChanged() {
+    @objc private func selectionChanged(_ notification: Notification) {
         objectWillChange.send()
     }
 
-    @objc private func annotationHit() {
-        guard let document, document.formValueFingerprint() != nil else { return }
+    @objc private func annotationHit(_ notification: Notification) {
+        guard let document else { return }
+        guard document.formValueFingerprint() != nil else { return }
         lastFormFingerprint = document.formValueFingerprint()
         formMonitor?.invalidate()
         let target = FormMonitorTimerTarget(owner: self)
@@ -313,7 +345,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
 
     fileprivate func formMonitorTick() {
         guard let document else { return }
-        let current = document.formValueFingerprint(for: pdfView?.visiblePages)
+        let current = document.formValueFingerprint()
         guard let current else { return }
         if lastFormFingerprint == nil {
             lastFormFingerprint = current

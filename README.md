@@ -32,14 +32,14 @@ open Folio.app path/to/document.pdf
 - Native PDF document windows, Finder/open-panel opening, recent documents, Save/Save As, safe close/termination handling, and printing.
 - PDFKit reading with continuous, single-page, and two-page modes, fit-width/page, actual-size and zoom controls, page navigation, outline navigation, text selection/copy, and password prompts.
 - Pages sidebar with lazy cached thumbnails, multi-selection, drag reordering, rotation, deletion, duplication, insertion from another PDF, extraction, and undo/redo.
-- Debounced cancellable PDFKit search with match highlighting and next/previous navigation.
-- Highlight, underline, strikethrough, and prompted page notes.
+- Debounced cancellable PDFKit search with match highlighting, result snippets, next/previous navigation, and result selection.
+- Highlight, underline, strikethrough, prompted text boxes, and prompted page notes.
 - Local OCR through PDFKit's `saveTextFromOCROption`; recognized text is embedded as selectable text without uploading the document.
 
 ## Architecture
 
 - `PDFEditorDocument`: `NSDocument` ownership, serialization, permissions, page mutations, OCR replacement, safe-copy writing, and undo snapshots.
-- `PDFWindowController`: native `NSWindow`, toolbar, password flow, and SwiftUI document hosting.
+- `PDFWindowController`: native `NSWindow`, AppKit-accessible toolbar, password flow, and SwiftUI document hosting.
 - `DocumentViewState` / `PDFViewModel`: main-actor reader state, PDFKit view bridge, navigation, zoom, search, annotations, and page selection.
 - SwiftUI views: welcome surface, reader layout, sidebar, thumbnail cache, outline, search bar, toolbar, and progress/error states.
 - Tests exercise reopenability and page-count integrity after mutation, extraction, insertion, undo/redo, safe copying, asynchronous search, and OCR serialization.

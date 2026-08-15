@@ -70,11 +70,9 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         guard itemIdentifier == Self.controlsIdentifier else { return nil }
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-        let hostingView = NSHostingView(rootView: DocumentToolbarView(document: editorDocument, state: state))
-        hostingView.frame = NSRect(x: 0, y: 0, width: 720, height: 30)
-        hostingView.widthAnchor.constraint(equalToConstant: 720).isActive = true
-        hostingView.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        item.view = hostingView
+        let toolbarView = NativeDocumentToolbarView(document: editorDocument, state: state)
+        toolbarView.frame = NSRect(x: 0, y: 0, width: 720, height: 30)
+        item.view = toolbarView
         item.label = "Document Controls"
         item.paletteLabel = "Document Controls"
         return item

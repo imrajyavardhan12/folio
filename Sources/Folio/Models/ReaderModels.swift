@@ -67,6 +67,7 @@ enum MarkupTool: String, CaseIterable, Identifiable {
     case highlight
     case underline
     case strikeOut
+    case text
     case note
 
     var id: Self { self }
@@ -76,6 +77,7 @@ enum MarkupTool: String, CaseIterable, Identifiable {
         case .highlight: return "Highlight"
         case .underline: return "Underline"
         case .strikeOut: return "Strikethrough"
+        case .text: return "Add Text Box"
         case .note: return "Add Note"
         }
     }
@@ -85,6 +87,7 @@ enum MarkupTool: String, CaseIterable, Identifiable {
         case .highlight: return "highlighter"
         case .underline: return "underline"
         case .strikeOut: return "strikethrough"
+        case .text: return "textformat"
         case .note: return "note.text.badge.plus"
         }
     }
@@ -286,6 +289,34 @@ final class DocumentViewState: ObservableObject {
         isSearching = false
         searchMessage = nil
         pdfViewModel.clearSearchHighlights()
+    }
+
+    func selectSearchResult(_ index: Int) {
+        guard searchResults.indices.contains(index) else { return }
+        searchResultIndex = index
+        pdfViewModel.goToSelection(searchResults[index])
+    }
+
+    func searchResultSnippet(_ selection: PDFSelection) -> String {
+        guard let page = selection.pages.first,
+              let text = page.string,
+              selection.numberOfTextRanges(on: page) > 0 else {
+            return selection.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Match"
+        }
+        let range = selection.range(at: 0, on: page)
+        guard range.location != NSNotFound else { return selection.string ?? "Match" }
+        let utf16 = text.utf16
+        let start = max(0, range.location - 38)
+        let end = min(utf16.count, range.location + max(range.length, 1) + 54)
+        let startIndex = utf16.index(utf16.startIndex, offsetBy: start)
+        let endIndex = utf16.index(utf16.startIndex, offsetBy: end)
+        let context = String(decoding: utf16[startIndex..<endIndex], as: UTF16.self)
+        return context.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func searchResultPage(_ selection: PDFSelection) -> Int? {
+        guard let page = selection.pages.first, let pdf = document.pdfDocument else { return nil }
+        return pdf.index(for: page)
     }
 
     func selectNextSearchResult() {
