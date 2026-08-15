@@ -378,7 +378,7 @@ final class DocumentViewState: ObservableObject {
     }
 
     func movePage(from source: Int, to target: Int) {
-        guard source != target else { return }
+        guard document.canEditPages, source != target else { return }
         document.movePage(from: source, to: target)
         let adjustedTarget = target > source ? target - 1 : target
         selectedPages = [max(0, min(adjustedTarget, max(0, pageCount - 1)))]

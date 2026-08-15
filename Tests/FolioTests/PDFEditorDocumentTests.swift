@@ -16,6 +16,17 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertEqual(PDFDocument(data: serialized)?.pageCount, 4)
     }
 
+    func testReorderPreservesPageIdentity() throws {
+        let document = try makeTaggedEditorDocument(pageCount: 3)
+
+        document.movePage(from: 0, to: 2)
+
+        let tags = (0..<document.pageCount).compactMap { index in
+            document.pdfDocument?.page(at: index)?.annotations.first?.contents
+        }
+        XCTAssertEqual(tags, ["page-1", "page-0", "page-2"])
+    }
+
     func testPageMutationCanBeUndoneAndRedone() throws {
         let document = try makeEditorDocument(pageCount: 3)
 
@@ -114,6 +125,21 @@ final class PDFEditorDocumentTests: XCTestCase {
     private func makeEditorDocument(pageCount: Int) throws -> PDFEditorDocument {
         let document = PDFEditorDocument()
         try document.read(from: makeDocumentData(pageCount: pageCount), ofType: "com.adobe.pdf")
+        return document
+    }
+
+    private func makeTaggedEditorDocument(pageCount: Int) throws -> PDFEditorDocument {
+        let pdf = PDFDocument()
+        for index in 0..<pageCount {
+            let page = PDFPage()
+            let tag = PDFAnnotation(bounds: CGRect(x: 20, y: 20, width: 80, height: 20), forType: .text, withProperties: nil)
+            tag.contents = "page-\(index)"
+            page.addAnnotation(tag)
+            pdf.insert(page, at: pdf.pageCount)
+        }
+        guard let data = pdf.dataRepresentation() else { throw FolioError.noPDFData }
+        let document = PDFEditorDocument()
+        try document.read(from: data, ofType: "com.adobe.pdf")
         return document
     }
 

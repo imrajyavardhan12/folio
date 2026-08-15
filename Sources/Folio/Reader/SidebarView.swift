@@ -128,17 +128,22 @@ private struct PageRow: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("Rotate Clockwise") { state.rotateSelectedPages(by: 90) }
+                .disabled(!document.canEditPages)
             Button("Rotate Counterclockwise") { state.rotateSelectedPages(by: -90) }
+                .disabled(!document.canEditPages)
             Divider()
             Button("Duplicate Page") { state.duplicateSelectedPages() }
+                .disabled(!document.canEditPages)
             Button("Extract Selected Pages…") { state.extractSelectedPages() }
+                .disabled(!document.canExtractPages)
             Divider()
             Button("Delete Page", role: .destructive) { state.deleteSelectedPages() }
-                .disabled(document.pageCount <= 1 || state.selectedPages.count >= document.pageCount)
+                .disabled(!document.canEditPages || document.pageCount <= 1 || state.selectedPages.count >= document.pageCount)
         }
         .onDrag {
             NSItemProvider(object: NSString(string: "\(index)"))
         }
+        .disabled(!document.canEditPages)
         .onDrop(of: [UTType.text], isTargeted: nil) { providers in
             guard let provider = providers.first else { return false }
             provider.loadDataRepresentation(forTypeIdentifier: UTType.text.identifier) { data, _ in

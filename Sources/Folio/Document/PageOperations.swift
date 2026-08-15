@@ -4,6 +4,7 @@ import PDFKit
 @MainActor
 extension DocumentViewState {
     func extractSelectedPages() {
+        guard document.canExtractPages else { return }
         do {
             let extracted = try document.makeExtractedDocument(from: selectedPages)
             let panel = NSSavePanel()
@@ -26,6 +27,7 @@ extension DocumentViewState {
     }
 
     func insertPagesFromPDF() {
+        guard document.canEditPages else { return }
         let panel = NSOpenPanel()
         panel.title = "Insert Pages from PDF"
         panel.allowedContentTypes = [.pdf]

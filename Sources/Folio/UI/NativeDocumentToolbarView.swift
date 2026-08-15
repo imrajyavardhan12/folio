@@ -266,6 +266,7 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         case .custom: setMenuState(zoomMenu, matching: nil, allowedValues: ["fitWidth", "fitPage", "actualSize"])
         }
         for item in annotationMenu.items where item.action != nil { item.isEnabled = document.canAnnotate }
+        moreMenu.items.first(where: { $0.title == "Insert Pages from PDF…" })?.isEnabled = document.canEditPages
         if let recognize = moreMenu.items.first(where: { $0.title == "Recognize Text in Document…" }) {
             recognize.isEnabled = document.pdfDocument?.isLocked == false && !state.isRecognizingText
         }
@@ -273,7 +274,7 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         for title in ["Rotate Clockwise", "Rotate Counterclockwise", "Duplicate Pages"] {
             moreMenu.items.first(where: { $0.title == title })?.isEnabled = pageEditEnabled
         }
-        moreMenu.items.first(where: { $0.title == "Extract Pages…" })?.isEnabled = !state.selectedPages.isEmpty
+        moreMenu.items.first(where: { $0.title == "Extract Pages…" })?.isEnabled = document.canExtractPages && !state.selectedPages.isEmpty
         moreMenu.items.first(where: { $0.title == "Delete Pages" })?.isEnabled = pageEditEnabled && document.pageCount > 1 && state.selectedPages.count < document.pageCount
     }
 

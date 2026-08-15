@@ -150,6 +150,11 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         return !pdf.isEncrypted || pdf.allowsCommenting || pdf.allowsFormFieldEntry
     }
 
+    var canExtractPages: Bool {
+        guard let pdf = pdfDocument, !pdf.isLocked else { return false }
+        return !pdf.isEncrypted || pdf.allowsCopying
+    }
+
     func install(_ document: PDFDocument) {
         pdfDocument = document
         pageCount = document.pageCount
@@ -228,7 +233,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     }
 
     func makeExtractedDocument(from indices: Set<Int>) throws -> PDFDocument {
-        guard let source = pdfDocument else { throw FolioError.noPDFData }
+        guard let source = pdfDocument, canExtractPages else { throw FolioError.cannotWritePDF }
         let valid = indices.sorted().filter { (0..<source.pageCount).contains($0) }
         guard !valid.isEmpty else { throw FolioError.emptyExtraction }
         let extracted = PDFDocument()
