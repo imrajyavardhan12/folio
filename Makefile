@@ -14,6 +14,7 @@ build:
 	@mkdir -p $(APP_DIR)/Contents/MacOS $(APP_DIR)/Contents/Resources
 	@cp $(BUILD_DIR)/$(APP_NAME) $(APP_DIR)/Contents/MacOS/$(APP_NAME)
 	@cp Sources/Folio/Resources/Info.plist $(APP_DIR)/Contents/Info.plist
+	@cp Sources/Folio/Resources/AppIcon.icns $(APP_DIR)/Contents/Resources/AppIcon.icns
 	@codesign --force --deep --sign - $(APP_DIR) >/dev/null 2>&1 || true
 	@echo "Built $(APP_DIR)"
 

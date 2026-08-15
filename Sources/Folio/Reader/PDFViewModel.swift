@@ -1,0 +1,329 @@
+import AppKit
+import Combine
+import PDFKit
+
+@MainActor
+private final class FormMonitorTimerTarget: NSObject {
+    weak var owner: PDFViewModel?
+
+    init(owner: PDFViewModel) {
+        self.owner = owner
+    }
+
+    @objc func tick(_ timer: Timer) {
+        guard let owner else {
+            timer.invalidate()
+            return
+        }
+        owner.formMonitorTick()
+    }
+}
+
+@MainActor
+final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
+    weak var state: DocumentViewState?
+    weak var pdfView: PDFView?
+    weak var document: PDFEditorDocument?
+
+    @Published private(set) var currentScale: CGFloat = 1
+
+    private var observedView: PDFView?
+    private var appliedReadingMode: ReadingMode?
+    private var appliedZoomMode: ZoomMode?
+    private var formMonitor: Timer?
+    private var formTimerTarget: FormMonitorTimerTarget?
+    private var lastFormFingerprint: Int?
+
+    func connect(pdfView: PDFView, document: PDFEditorDocument) {
+        if observedView !== pdfView {
+            removeObservers()
+            observedView = pdfView
+            self.pdfView = pdfView
+            self.document = document
+            appliedReadingMode = nil
+            appliedZoomMode = nil
+            NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: pdfView)
+            NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged), name: .PDFViewScaleChanged, object: pdfView)
+            NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: .PDFViewSelectionChanged, object: pdfView)
+            NotificationCenter.default.addObserver(self, selector: #selector(annotationHit), name: .PDFViewAnnotationHit, object: pdfView)
+        }
+
+        if pdfView.document !== document.pdfDocument {
+            pdfView.document = document.pdfDocument
+            pdfView.layoutDocumentView()
+            DispatchQueue.main.async { [weak self, weak pdfView] in
+                guard let self, let pdfView else { return }
+                self.configureInitialScale(in: pdfView)
+                self.syncCurrentPage()
+            }
+        }
+        configureAppearance(of: pdfView)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func removeObservers() {
+        if let observedView {
+            NotificationCenter.default.removeObserver(self, name: .PDFViewPageChanged, object: observedView)
+            NotificationCenter.default.removeObserver(self, name: .PDFViewScaleChanged, object: observedView)
+            NotificationCenter.default.removeObserver(self, name: .PDFViewSelectionChanged, object: observedView)
+            NotificationCenter.default.removeObserver(self, name: .PDFViewAnnotationHit, object: observedView)
+        }
+        formMonitor?.invalidate()
+        formMonitor = nil
+        formTimerTarget = nil
+        lastFormFingerprint = nil
+        observedView = nil
+    }
+
+    private func configureAppearance(of view: PDFView) {
+        view.delegate = self
+        view.displayDirection = .vertical
+        view.displaysPageBreaks = true
+        view.pageBreakMargins = NSEdgeInsets(top: 20, left: 12, bottom: 20, right: 12)
+        view.pageShadowsEnabled = true
+        view.interpolationQuality = .high
+        view.backgroundColor = NSColor.windowBackgroundColor
+        view.acceptsDraggedFiles = false
+        view.minScaleFactor = 0.1
+        view.maxScaleFactor = 8.0
+        if view.document != nil, appliedReadingMode == nil {
+            applyReadingMode(state?.readingMode ?? .continuous)
+        }
+    }
+
+    private func configureInitialScale(in view: PDFView) {
+        applyReadingMode(state?.readingMode ?? .continuous)
+        applyZoom(state?.zoomMode ?? .fitWidth)
+    }
+
+    func applyReadingMode(_ mode: ReadingMode) {
+        guard let view = pdfView, appliedReadingMode != mode else { return }
+        appliedReadingMode = mode
+        switch mode {
+        case .continuous:
+            view.displayMode = .singlePageContinuous
+            view.displaysAsBook = false
+        case .singlePage:
+            view.displayMode = .singlePage
+            view.displaysAsBook = false
+        case .twoPage:
+            view.displayMode = .twoUpContinuous
+            view.displaysAsBook = true
+        }
+        view.layoutDocumentView()
+    }
+
+    func applyZoom(_ mode: ZoomMode) {
+        guard let view = pdfView, appliedZoomMode != mode else { return }
+        appliedZoomMode = mode
+        switch mode {
+        case .fitWidth:
+            view.autoScales = true
+        case .fitPage:
+            view.autoScales = false
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view else { return }
+                let fitted = view.scaleFactorForSizeToFit
+                view.scaleFactor = min(max(fitted, view.minScaleFactor), view.maxScaleFactor)
+                self.updateCurrentScaleIfNeeded(view.scaleFactor)
+            }
+        case .actualSize:
+            view.autoScales = false
+            view.scaleFactor = 1
+            updateCurrentScaleIfNeeded(1)
+        case .custom(let scale):
+            view.autoScales = false
+            view.scaleFactor = min(max(scale, view.minScaleFactor), view.maxScaleFactor)
+            updateCurrentScaleIfNeeded(view.scaleFactor)
+        }
+        if view.autoScales {
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.updateCurrentScaleIfNeeded(view.scaleFactor)
+            }
+        }
+    }
+
+    func zoomIn() {
+        guard let view = pdfView else { return }
+        let base = view.autoScales ? view.scaleFactorForSizeToFit : view.scaleFactor
+        view.autoScales = false
+        view.scaleFactor = min(base * sqrt(2), view.maxScaleFactor)
+        updateCurrentScaleIfNeeded(view.scaleFactor)
+    }
+
+    func zoomOut() {
+        guard let view = pdfView else { return }
+        let base = view.autoScales ? view.scaleFactorForSizeToFit : view.scaleFactor
+        view.autoScales = false
+        view.scaleFactor = max(base / sqrt(2), view.minScaleFactor)
+        updateCurrentScaleIfNeeded(view.scaleFactor)
+    }
+
+    private func updateCurrentScaleIfNeeded(_ scale: CGFloat) {
+        guard abs(currentScale - scale) > 0.001 else { return }
+        currentScale = scale
+    }
+
+    func goToPage(_ index: Int) {
+        guard let pdfView, let document, let page = document.pdfDocument?.page(at: index) else { return }
+        pdfView.go(to: page)
+        syncCurrentPage()
+    }
+
+    func goToNextPage() {
+        pdfView?.goToNextPage(nil)
+        syncCurrentPage()
+    }
+
+    func goToPreviousPage() {
+        pdfView?.goToPreviousPage(nil)
+        syncCurrentPage()
+    }
+
+    func goToSelection(_ selection: PDFSelection) {
+        guard let pdfView else { return }
+        pdfView.setCurrentSelection(selection, animate: true)
+        pdfView.go(to: selection)
+        syncCurrentPage()
+    }
+
+    func setSearchHighlights(_ selections: [PDFSelection]) {
+        selections.forEach { $0.color = NSColor.systemYellow.withAlphaComponent(0.38) }
+        pdfView?.highlightedSelections = selections
+    }
+
+    func clearSearchHighlights() {
+        pdfView?.highlightedSelections = nil
+    }
+
+    func applyMarkup(_ tool: MarkupTool) {
+        guard let document, document.canAnnotate, let pdfView else { return }
+        if tool == .note {
+            addNote(to: document, pdfView: pdfView)
+            return
+        }
+        guard let selection = pdfView.currentSelection, !(selection.string ?? "").isEmpty else {
+            NSSound.beep()
+            return
+        }
+
+        let subtype: PDFAnnotationSubtype
+        let color: NSColor
+        switch tool {
+        case .highlight:
+            subtype = .highlight
+            color = .systemYellow
+        case .underline:
+            subtype = .underline
+            color = .systemBlue
+        case .strikeOut:
+            subtype = .strikeOut
+            color = .systemRed
+        case .note:
+            return
+        }
+
+        let lineSelections = selection.selectionsByLine()
+        let selections = lineSelections.isEmpty ? [selection] : lineSelections
+        document.performMutation(named: tool.title) {
+            for line in selections {
+                for page in line.pages {
+                    let bounds = line.bounds(for: page).insetBy(dx: -1, dy: -1)
+                    guard bounds.width > 0, bounds.height > 0 else { continue }
+                    let annotation = PDFAnnotation(bounds: bounds, forType: subtype, withProperties: nil)
+                    annotation.color = color.withAlphaComponent(tool == .highlight ? 0.45 : 0.9)
+                    page.addAnnotation(annotation)
+                }
+            }
+        }
+        pdfView.clearSelection()
+        pdfView.layoutDocumentView()
+    }
+
+    private func addNote(to document: PDFEditorDocument, pdfView: PDFView) {
+        guard let page = pdfView.currentPage else { return }
+        let alert = NSAlert()
+        alert.messageText = "Add Note"
+        alert.informativeText = "Write a note for this page."
+        alert.addButton(withTitle: "Add")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: "")
+        field.placeholderString = "Note"
+        field.frame.size = NSSize(width: 300, height: 24)
+        alert.accessoryView = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let contents = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !contents.isEmpty else { return }
+        let pageBounds = page.bounds(for: .cropBox)
+        let noteBounds = CGRect(x: pageBounds.minX + 28, y: pageBounds.maxY - 56, width: 24, height: 24)
+        document.performMutation(named: "Add Note") {
+            let note = PDFAnnotation(bounds: noteBounds, forType: .text, withProperties: nil)
+            note.contents = contents
+            page.addAnnotation(note)
+        }
+        pdfView.layoutDocumentView()
+    }
+
+    private func syncCurrentPage() {
+        guard let pdfView, let document, let page = pdfView.currentPage, let pdf = document.pdfDocument else { return }
+        let index = pdf.index(for: page)
+        guard index != NSNotFound else { return }
+        if state?.currentPageIndex != index {
+            state?.currentPageIndex = index
+        }
+        let pageLabel = "\(index + 1)"
+        if state?.pageInput != pageLabel {
+            state?.pageInput = pageLabel
+        }
+        if state?.selectedPages.isEmpty == true {
+            state?.selectedPages = [index]
+        }
+    }
+
+    @objc private func pageChanged() {
+        DispatchQueue.main.async { [weak self] in
+            self?.syncCurrentPage()
+        }
+    }
+
+    @objc private func scaleChanged() {
+        guard let pdfView else { return }
+        DispatchQueue.main.async { [weak self, weak pdfView] in
+            guard let self, let pdfView else { return }
+            self.updateCurrentScaleIfNeeded(pdfView.scaleFactor)
+        }
+    }
+
+    @objc private func selectionChanged() {
+        objectWillChange.send()
+    }
+
+    @objc private func annotationHit() {
+        guard let document, document.formValueFingerprint() != nil else { return }
+        lastFormFingerprint = document.formValueFingerprint()
+        formMonitor?.invalidate()
+        let target = FormMonitorTimerTarget(owner: self)
+        formTimerTarget = target
+        formMonitor = Timer.scheduledTimer(timeInterval: 0.3, target: target, selector: #selector(FormMonitorTimerTarget.tick(_:)), userInfo: nil, repeats: true)
+    }
+
+    fileprivate func formMonitorTick() {
+        guard let document else { return }
+        let current = document.formValueFingerprint(for: pdfView?.visiblePages)
+        guard let current else { return }
+        if lastFormFingerprint == nil {
+            lastFormFingerprint = current
+        } else if current != lastFormFingerprint {
+            lastFormFingerprint = current
+            document.markFormEdited()
+        }
+    }
+
+    func selectedText() -> String? {
+        pdfView?.currentSelection?.string
+    }
+}

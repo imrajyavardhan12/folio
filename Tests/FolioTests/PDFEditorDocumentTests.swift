@@ -1,0 +1,150 @@
+import AppKit
+import PDFKit
+import XCTest
+@testable import Folio
+
+@MainActor
+final class PDFEditorDocumentTests: XCTestCase {
+    func testReadAndRoundTripPreservesPageCount() throws {
+        let source = try makeDocumentData(pageCount: 4)
+        let document = PDFEditorDocument()
+
+        try document.read(from: source, ofType: "com.adobe.pdf")
+
+        XCTAssertEqual(document.pageCount, 4)
+        let serialized = try document.serializedData()
+        XCTAssertEqual(PDFDocument(data: serialized)?.pageCount, 4)
+    }
+
+    func testPageMutationCanBeUndoneAndRedone() throws {
+        let document = try makeEditorDocument(pageCount: 3)
+
+        XCTAssertTrue(document.deletePages(at: [1]))
+        XCTAssertEqual(document.pageCount, 2)
+
+        document.undoManager?.undo()
+        XCTAssertEqual(document.pageCount, 3)
+
+        document.undoManager?.redo()
+        XCTAssertEqual(document.pageCount, 2)
+    }
+
+    func testInsertPagesPreservesAllSourcePages() throws {
+        let document = try makeEditorDocument(pageCount: 2)
+        let source = try makePDFDocument(pageCount: 3)
+
+        XCTAssertTrue(document.insertPages(from: source, at: 1))
+        XCTAssertEqual(document.pageCount, 5)
+        XCTAssertEqual(PDFDocument(data: try document.serializedData())?.pageCount, 5)
+    }
+
+    func testCannotDeleteEveryPage() throws {
+        let document = try makeEditorDocument(pageCount: 2)
+
+        XCTAssertFalse(document.deletePages(at: [0, 1]))
+        XCTAssertEqual(document.pageCount, 2)
+    }
+
+    func testExtractedDocumentContainsOnlyRequestedPages() throws {
+        let document = try makeEditorDocument(pageCount: 5)
+
+        let extracted = try document.makeExtractedDocument(from: [1, 3])
+
+        XCTAssertEqual(extracted.pageCount, 2)
+        XCTAssertNotNil(extracted.dataRepresentation())
+    }
+
+    func testAsyncSearchCompletesForARealTextPDF() async throws {
+        let url = URL(fileURLWithPath: "/Users/rvs/Developer/LegalCoPilot/data/raw/CPC.pdf")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "Host fixture is not available")
+        let document = PDFEditorDocument()
+        try document.read(from: url, ofType: "com.adobe.pdf")
+        let state = DocumentViewState(document: document)
+        state.searchQuery = "section"
+        state.searchQueryChanged()
+
+        for _ in 0..<40 where state.isSearching {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        XCTAssertFalse(state.isSearching)
+        XCTAssertFalse(state.searchResults.isEmpty)
+    }
+
+    func testFormValueChangeCanBeMarkedDirtyAndReopened() throws {
+        let data = try makeFormData()
+        let document = PDFEditorDocument()
+        try document.read(from: data, ofType: "com.adobe.pdf")
+        guard let widget = document.pdfDocument?.page(at: 0)?.annotations.first else {
+            return XCTFail("Form fixture did not contain a widget")
+        }
+        XCTAssertFalse(document.isDocumentEdited)
+
+        widget.widgetStringValue = "Alice"
+        document.markFormEdited()
+
+        XCTAssertTrue(document.isDocumentEdited)
+        let reopened = PDFDocument(data: try document.serializedData())
+        XCTAssertEqual(reopened?.page(at: 0)?.annotations.first?.widgetStringValue, "Alice")
+    }
+
+    func testLocalOCROutputIsReopenable() async throws {
+        let url = URL(fileURLWithPath: "/Users/rvs/Documents/Forms /Hdfc receipt.pdf")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "Host OCR fixture is not available")
+        let document = PDFEditorDocument()
+        try document.read(from: url, ofType: "com.adobe.pdf")
+
+        let recognizedData = try await document.recognizedTextData()
+
+        XCTAssertEqual(PDFDocument(data: recognizedData)?.pageCount, document.pageCount)
+    }
+
+    func testCopyIsReopenableAndDoesNotChangeDocumentURL() throws {
+        let document = try makeEditorDocument(pageCount: 2)
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("folio-test-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: destination) }
+
+        try document.writeCopy(to: destination)
+
+        XCTAssertEqual(PDFDocument(url: destination)?.pageCount, 2)
+        XCTAssertNil(document.fileURL)
+    }
+
+    private func makeEditorDocument(pageCount: Int) throws -> PDFEditorDocument {
+        let document = PDFEditorDocument()
+        try document.read(from: makeDocumentData(pageCount: pageCount), ofType: "com.adobe.pdf")
+        return document
+    }
+
+    private func makeFormData() throws -> Data {
+        let pdf = PDFDocument()
+        let page = PDFPage()
+        let widget = PDFAnnotation(bounds: CGRect(x: 80, y: 600, width: 300, height: 40), forType: .widget, withProperties: nil)
+        widget.widgetFieldType = .text
+        widget.fieldName = "name"
+        widget.widgetStringValue = ""
+        widget.font = NSFont.systemFont(ofSize: 18)
+        page.addAnnotation(widget)
+        pdf.insert(page, at: 0)
+        guard let data = pdf.dataRepresentation() else { throw FolioError.noPDFData }
+        return data
+    }
+
+    private func makePDFDocument(pageCount: Int) throws -> PDFDocument {
+        let data = try makeDocumentData(pageCount: pageCount)
+        guard let document = PDFDocument(data: data) else { throw FolioError.unreadablePDF }
+        return document
+    }
+
+    private func makeDocumentData(pageCount: Int) throws -> Data {
+        let pdf = PDFDocument()
+        for _ in 0..<pageCount {
+            pdf.insert(PDFPage(), at: pdf.pageCount)
+        }
+        guard let data = pdf.dataRepresentation() else {
+            throw FolioError.noPDFData
+        }
+        return data
+    }
+}

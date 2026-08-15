@@ -13,7 +13,7 @@ let package = Package(
         .executableTarget(
             name: "Folio",
             path: "Sources/Folio",
-            resources: [.process("Resources")]
+            exclude: ["Resources"]
         ),
         .testTarget(
             name: "FolioTests",
