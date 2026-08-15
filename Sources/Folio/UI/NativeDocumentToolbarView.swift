@@ -74,6 +74,8 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         let button = NSPopUpButton(frame: .zero, pullsDown: true)
         button.image = image
         configureButton(button, label: label)
+        button.isBordered = true
+        button.bezelStyle = .texturedRounded
         return button
     }
 
@@ -170,7 +172,6 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
 
     private func buildMenus() {
         navigationMenu.autoenablesItems = false
-        addMenuHeader(to: navigationMenu, title: "Sidebar and Reading Mode", symbol: "rectangle.split.3x1")
         addMenuItem(to: navigationMenu, title: "Pages", symbol: "rectangle.split.3x1", action: #selector(selectSidebarMode(_:)), value: SidebarMode.pages.rawValue)
         addMenuItem(to: navigationMenu, title: "Outline", symbol: "list.bullet.indent", action: #selector(selectSidebarMode(_:)), value: SidebarMode.outline.rawValue)
         navigationMenu.addItem(.separator())
@@ -179,7 +180,6 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         }
 
         zoomMenu.autoenablesItems = false
-        addMenuHeader(to: zoomMenu, title: "Zoom", symbol: "magnifyingglass")
         addMenuItem(to: zoomMenu, title: "Fit Width", symbol: "arrow.left.and.right", action: #selector(selectZoom(_:)), value: "fitWidth")
         addMenuItem(to: zoomMenu, title: "Fit Page", symbol: "arrow.up.left.and.arrow.down.right", action: #selector(selectZoom(_:)), value: "fitPage")
         addMenuItem(to: zoomMenu, title: "Actual Size", symbol: "1.square", action: #selector(selectZoom(_:)), value: "actualSize")
@@ -188,13 +188,11 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         addMenuItem(to: zoomMenu, title: "Zoom In", symbol: "plus.magnifyingglass", action: #selector(zoomIn(_:)))
 
         annotationMenu.autoenablesItems = false
-        addMenuHeader(to: annotationMenu, title: "Annotate", symbol: "highlighter")
         for tool in MarkupTool.allCases {
             addMenuItem(to: annotationMenu, title: tool.title, symbol: tool.symbolName, action: #selector(applyMarkup(_:)), value: tool.rawValue)
         }
 
         moreMenu.autoenablesItems = false
-        addMenuHeader(to: moreMenu, title: "More Actions", symbol: "ellipsis.circle")
         addMenuItem(to: moreMenu, title: "Insert Pages from PDF…", symbol: "doc.badge.plus", action: #selector(insertPages(_:)))
         addMenuItem(to: moreMenu, title: "Recognize Text in Document…", symbol: "text.viewfinder", action: #selector(recognizeText(_:)))
         moreMenu.addItem(.separator())
@@ -207,13 +205,6 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         addMenuItem(to: moreMenu, title: "Print…", action: #selector(printDocument(_:)))
         moreMenu.addItem(.separator())
         addMenuItem(to: moreMenu, title: "Delete Pages", action: #selector(deletePages(_:)))
-    }
-
-    private func addMenuHeader(to menu: NSMenu, title: String, symbol: String) {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        menu.addItem(item)
     }
 
     private func addMenuItem(to menu: NSMenu, title: String, symbol: String? = nil, action: Selector, value: String? = nil) {

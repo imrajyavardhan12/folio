@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import PDFKit
+import SwiftUI
 
 @MainActor
 private final class FormMonitorTimerTarget: NSObject {
@@ -210,6 +211,10 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             addTextBox(to: document, pdfView: pdfView)
             return
         }
+        if tool == .signature {
+            addSignature(to: document, pdfView: pdfView)
+            return
+        }
         guard let selection = pdfView.currentSelection, !(selection.string ?? "").isEmpty else {
             NSSound.beep()
             return
@@ -227,7 +232,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         case .strikeOut:
             subtype = .strikeOut
             color = .systemRed
-        case .text, .note:
+        case .text, .signature, .note:
             return
         }
 
@@ -245,6 +250,58 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             }
         }
         pdfView.clearSelection()
+        pdfView.layoutDocumentView()
+    }
+
+    private func addSignature(to document: PDFEditorDocument, pdfView: PDFView) {
+        guard let page = pdfView.currentPage,
+              let window = document.windowControllers.first?.window else { return }
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Draw Signature"
+        panel.isFloatingPanel = true
+        panel.contentView = NSHostingView(rootView: SignatureSheetView(
+            onCancel: { [weak window, weak panel] in
+                guard let window, let panel else { return }
+                window.endSheet(panel)
+            },
+            onUse: { [weak self, weak window, weak panel] drawing in
+                guard let self, let window, let panel else { return }
+                window.endSheet(panel)
+                self.insertSignature(drawing, on: page, in: document, pdfView: pdfView)
+            }
+        ))
+        window.beginSheet(panel, completionHandler: nil)
+    }
+
+    private func insertSignature(_ drawing: SignatureDrawing, on page: PDFPage, in document: PDFEditorDocument, pdfView: PDFView) {
+        let pageBounds = page.bounds(for: .cropBox)
+        let box = CGRect(
+            x: pageBounds.minX + 40,
+            y: pageBounds.midY - 40,
+            width: min(260, pageBounds.width - 80),
+            height: min(100, pageBounds.height - 80)
+        )
+        document.performMutation(named: "Add Signature") {
+            let annotation = PDFAnnotation(bounds: box, forType: .ink, withProperties: nil)
+            annotation.color = .black
+            let scaleX = box.width / drawing.canvasSize.width
+            let scaleY = box.height / drawing.canvasSize.height
+            for stroke in drawing.strokes {
+                guard let first = stroke.first else { continue }
+                let path = NSBezierPath()
+                path.move(to: CGPoint(x: first.x * scaleX, y: box.height - first.y * scaleY))
+                for point in stroke.dropFirst() {
+                    path.line(to: CGPoint(x: point.x * scaleX, y: box.height - point.y * scaleY))
+                }
+                annotation.add(path)
+            }
+            page.addAnnotation(annotation)
+        }
         pdfView.layoutDocumentView()
     }
 

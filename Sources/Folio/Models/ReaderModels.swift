@@ -68,6 +68,7 @@ enum MarkupTool: String, CaseIterable, Identifiable {
     case underline
     case strikeOut
     case text
+    case signature
     case note
 
     var id: Self { self }
@@ -78,6 +79,7 @@ enum MarkupTool: String, CaseIterable, Identifiable {
         case .underline: return "Underline"
         case .strikeOut: return "Strikethrough"
         case .text: return "Add Text Box"
+        case .signature: return "Draw Signature"
         case .note: return "Add Note"
         }
     }
@@ -88,6 +90,7 @@ enum MarkupTool: String, CaseIterable, Identifiable {
         case .underline: return "underline"
         case .strikeOut: return "strikethrough"
         case .text: return "textformat"
+        case .signature: return "signature"
         case .note: return "note.text.badge.plus"
         }
     }

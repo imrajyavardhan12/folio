@@ -16,6 +16,21 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertEqual(PDFDocument(data: serialized)?.pageCount, 4)
     }
 
+    func testInkSignatureAnnotationRoundTrips() throws {
+        let document = try makeEditorDocument(pageCount: 1)
+        guard let page = document.pdfDocument?.page(at: 0) else { return XCTFail("Missing page") }
+        let signature = PDFAnnotation(bounds: CGRect(x: 40, y: 40, width: 200, height: 80), forType: .ink, withProperties: nil)
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: 0, y: 0))
+        path.line(to: CGPoint(x: 100, y: 50))
+        signature.add(path)
+        signature.color = .black
+        page.addAnnotation(signature)
+
+        let reopened = PDFDocument(data: try document.serializedData())
+        XCTAssertEqual(reopened?.page(at: 0)?.annotations.first?.type, "Ink")
+    }
+
     func testReorderPreservesPageIdentity() throws {
         let document = try makeTaggedEditorDocument(pageCount: 3)
 
