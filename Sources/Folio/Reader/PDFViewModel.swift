@@ -49,6 +49,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         }
 
         if pdfView.document !== document.pdfDocument {
+            stopFormMonitoring()
             pdfView.document = document.pdfDocument
             pdfView.layoutDocumentView()
             DispatchQueue.main.async { [weak self, weak pdfView] in
@@ -57,6 +58,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
                 self.syncCurrentPage()
             }
         }
+        startFormMonitorIfNeeded()
         configureAppearance(of: pdfView)
     }
 
@@ -71,10 +73,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             NotificationCenter.default.removeObserver(self, name: .PDFViewSelectionChanged, object: observedView)
             NotificationCenter.default.removeObserver(self, name: .PDFViewAnnotationHit, object: observedView)
         }
-        formMonitor?.invalidate()
-        formMonitor = nil
-        formTimerTarget = nil
-        lastFormFingerprint = nil
+        stopFormMonitoring()
         observedView = nil
     }
 
@@ -391,25 +390,46 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
     }
 
     @objc private func annotationHit(_ notification: Notification) {
-        guard let document else { return }
-        guard document.formValueFingerprint() != nil else { return }
-        lastFormFingerprint = document.formValueFingerprint()
-        formMonitor?.invalidate()
+        startFormMonitorIfNeeded()
+    }
+
+    private func startFormMonitorIfNeeded() {
+        guard formMonitor == nil,
+              let document,
+              document.canEditForms,
+              let fingerprint = document.formValueFingerprint() else { return }
+        lastFormFingerprint = fingerprint
         let target = FormMonitorTimerTarget(owner: self)
         formTimerTarget = target
-        formMonitor = Timer.scheduledTimer(timeInterval: 0.3, target: target, selector: #selector(FormMonitorTimerTarget.tick(_:)), userInfo: nil, repeats: true)
+        formMonitor = Timer.scheduledTimer(timeInterval: 0.25, target: target, selector: #selector(FormMonitorTimerTarget.tick(_:)), userInfo: nil, repeats: true)
+    }
+
+    private func stopFormMonitoring() {
+        formMonitor?.invalidate()
+        formMonitor = nil
+        formTimerTarget = nil
+        lastFormFingerprint = nil
     }
 
     fileprivate func formMonitorTick() {
-        guard let document else { return }
-        let current = document.formValueFingerprint()
-        guard let current else { return }
+        guard let document, document.canEditForms else {
+            stopFormMonitoring()
+            return
+        }
+        guard let current = document.formValueFingerprint() else {
+            stopFormMonitoring()
+            return
+        }
         if lastFormFingerprint == nil {
             lastFormFingerprint = current
         } else if current != lastFormFingerprint {
             lastFormFingerprint = current
             document.markFormEdited()
         }
+    }
+
+    func flushFormState() {
+        formMonitorTick()
     }
 
     func selectedText() -> String? {

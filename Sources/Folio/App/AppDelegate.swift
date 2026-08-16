@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        for document in NSDocumentController.shared.documents.compactMap({ $0 as? PDFEditorDocument }) {
+            document.flushFormStates()
+        }
         guard NSDocumentController.shared.hasEditedDocuments else { return .terminateNow }
         NSDocumentController.shared.reviewUnsavedDocuments(
             withAlertTitle: nil,

@@ -105,6 +105,23 @@ final class PDFEditorDocumentTests: XCTestCase {
         }
     }
 
+    func testButtonAndChoiceFormValuesRoundTrip() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeRichFormData(), ofType: "com.adobe.pdf")
+        let annotations = document.pdfDocument?.page(at: 0)?.annotations ?? []
+        let checkbox = annotations.first { $0.fieldName == "agree" }
+        let choice = annotations.first { $0.fieldName == "color" }
+        XCTAssertEqual(checkbox?.buttonWidgetState.rawValue, 1)
+        XCTAssertEqual(checkbox?.buttonWidgetStateString, "Yes")
+        XCTAssertEqual(choice?.widgetStringValue, "Blue")
+        XCTAssertEqual(choice?.choices, ["Red", "Blue"])
+
+        let reopened = PDFDocument(data: try document.serializedData())
+        let reopenedAnnotations = reopened?.page(at: 0)?.annotations ?? []
+        XCTAssertEqual(reopenedAnnotations.first { $0.fieldName == "agree" }?.buttonWidgetState.rawValue, 1)
+        XCTAssertEqual(reopenedAnnotations.first { $0.fieldName == "color" }?.widgetStringValue, "Blue")
+    }
+
     func testFormValueChangeCanBeMarkedDirtyAndReopened() throws {
         let data = try makeFormData()
         let document = PDFEditorDocument()
@@ -114,11 +131,14 @@ final class PDFEditorDocumentTests: XCTestCase {
         }
         XCTAssertFalse(document.isDocumentEdited)
 
+        let pdfViewModel = PDFViewModel()
+        pdfViewModel.connect(pdfView: PDFView(), document: document)
         widget.widgetStringValue = "Alice"
-        document.markFormEdited()
+        pdfViewModel.flushFormState()
+        let serialized = try document.serializedData()
 
         XCTAssertTrue(document.isDocumentEdited)
-        let reopened = PDFDocument(data: try document.serializedData())
+        let reopened = PDFDocument(data: serialized)
         XCTAssertEqual(reopened?.page(at: 0)?.annotations.first?.widgetStringValue, "Alice")
     }
 
@@ -175,6 +195,38 @@ final class PDFEditorDocumentTests: XCTestCase {
         widget.widgetStringValue = ""
         widget.font = NSFont.systemFont(ofSize: 18)
         page.addAnnotation(widget)
+        pdf.insert(page, at: 0)
+        guard let data = pdf.dataRepresentation() else { throw FolioError.noPDFData }
+        return data
+    }
+
+    private func makeRichFormData() throws -> Data {
+        let pdf = PDFDocument()
+        let page = PDFPage()
+
+        let checkbox = PDFAnnotation(bounds: CGRect(x: 80, y: 600, width: 32, height: 32), forType: .widget, withProperties: nil)
+        checkbox.widgetFieldType = .button
+        checkbox.widgetControlType = PDFWidgetControlType(rawValue: 2)!
+        checkbox.fieldName = "agree"
+        checkbox.buttonWidgetStateString = "Yes"
+        checkbox.buttonWidgetState = PDFWidgetCellState(rawValue: 1)!
+        page.addAnnotation(checkbox)
+
+        let radio = PDFAnnotation(bounds: CGRect(x: 80, y: 540, width: 32, height: 32), forType: .widget, withProperties: nil)
+        radio.widgetFieldType = .button
+        radio.widgetControlType = PDFWidgetControlType(rawValue: 1)!
+        radio.fieldName = "choice"
+        radio.buttonWidgetStateString = "A"
+        radio.buttonWidgetState = PDFWidgetCellState(rawValue: 0)!
+        page.addAnnotation(radio)
+
+        let choice = PDFAnnotation(bounds: CGRect(x: 80, y: 480, width: 220, height: 32), forType: .widget, withProperties: nil)
+        choice.widgetFieldType = .choice
+        choice.fieldName = "color"
+        choice.choices = ["Red", "Blue"]
+        choice.widgetStringValue = "Blue"
+        page.addAnnotation(choice)
+
         pdf.insert(page, at: 0)
         guard let data = pdf.dataRepresentation() else { throw FolioError.noPDFData }
         return data

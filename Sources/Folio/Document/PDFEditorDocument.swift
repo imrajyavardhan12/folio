@@ -60,6 +60,26 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         try serializedData()
     }
 
+    override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        flushFormStates()
+        super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    func flushFormStates() {
+        let flush = {
+            for controller in self.windowControllers {
+                (controller as? PDFWindowController)?.state.pdfViewModel.flushFormState()
+            }
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                flush()
+            }
+        } else {
+            DispatchQueue.main.sync(execute: flush)
+        }
+    }
+
     override func makeWindowControllers() {
         let controller = PDFWindowController(document: self)
         addWindowController(controller)
@@ -70,6 +90,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     }
 
     func serializedData() throws -> Data {
+        flushFormStates()
         guard let pdf = pdfDocument, let data = pdf.dataRepresentation() else {
             throw FolioError.noPDFData
         }
@@ -127,8 +148,10 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
             for annotation in page.annotations where annotation.type == "Widget" {
                 hasWidgets = true
                 hasher.combine(annotation.fieldName ?? "")
+                hasher.combine(annotation.widgetFieldType.rawValue)
                 hasher.combine(annotation.widgetStringValue ?? "")
                 hasher.combine(annotation.buttonWidgetState.rawValue)
+                hasher.combine(annotation.buttonWidgetStateString)
             }
         }
         return hasWidgets ? hasher.finalize() : nil
@@ -147,7 +170,12 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
 
     var canAnnotate: Bool {
         guard let pdf = pdfDocument, !pdf.isLocked else { return false }
-        return !pdf.isEncrypted || pdf.allowsCommenting || pdf.allowsFormFieldEntry
+        return !pdf.isEncrypted || pdf.allowsCommenting
+    }
+
+    var canEditForms: Bool {
+        guard let pdf = pdfDocument, !pdf.isLocked else { return false }
+        return !pdf.isEncrypted || pdf.allowsFormFieldEntry
     }
 
     var canExtractPages: Bool {
