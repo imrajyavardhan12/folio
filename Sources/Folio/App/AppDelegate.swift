@@ -81,9 +81,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         fileMenu.addItem(.separator())
         fileMenu.addItem(menuItem("Close Window", action: #selector(NSWindow.performClose(_:)), key: "w"))
         fileMenu.addItem(.separator())
-        fileMenu.addItem(menuItem("Save", action: #selector(NSDocument.save(_:)), key: "s"))
-        fileMenu.addItem(menuItem("Save As…", action: #selector(NSDocument.saveAs(_:)), key: "s", modifiers: [.command, .shift]))
-        fileMenu.addItem(menuItem("Revert to Saved", action: #selector(NSDocument.revertToSaved(_:)), key: ""))
+        fileMenu.addItem(menuItem("Save", action: #selector(saveDocument(_:)), key: "s", target: self))
+        fileMenu.addItem(menuItem("Save As…", action: #selector(saveDocumentAs(_:)), key: "s", modifiers: [.command, .shift], target: self))
+        fileMenu.addItem(menuItem("Revert to Saved", action: #selector(revertDocument(_:)), key: "", target: self))
         fileMenu.addItem(.separator())
         fileMenu.addItem(menuItem("Save a Copy…", action: #selector(saveCopy(_:)), key: "", target: self))
         fileMenu.addItem(menuItem("Print…", action: #selector(printDocument(_:)), key: "p", target: self))
@@ -172,26 +172,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    @objc private func saveDocument(_ sender: Any?) {
+        activeDocumentWindowController?.editorDocument.save(sender)
+    }
+
+    @objc private func saveDocumentAs(_ sender: Any?) {
+        activeDocumentWindowController?.editorDocument.saveAs(sender)
+    }
+
+    @objc private func revertDocument(_ sender: Any?) {
+        activeDocumentWindowController?.editorDocument.revertToSaved(sender)
+    }
+
     @objc private func saveCopy(_ sender: Any?) {
-        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else { return }
+        guard let controller = activeDocumentWindowController else { return }
         controller.state.saveCopy()
     }
 
     @objc private func printDocument(_ sender: Any?) {
-        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController,
+        guard let controller = activeDocumentWindowController,
               controller.editorDocument.canPrint else { return }
         post(.folioPrint, object: controller.window)
     }
 
     @objc private func undoDocument(_ sender: Any?) {
-        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else { return }
+        guard let controller = activeDocumentWindowController else { return }
         controller.state.pdfViewModel.flushFormState()
         controller.editorDocument.undoManager?.undo()
         controller.editorDocument.refreshDocumentChangeCount()
     }
 
     @objc private func redoDocument(_ sender: Any?) {
-        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else { return }
+        guard let controller = activeDocumentWindowController else { return }
         controller.state.pdfViewModel.flushFormState()
         controller.editorDocument.undoManager?.redo()
         controller.editorDocument.refreshDocumentChangeCount()
@@ -212,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func recognizeText(_ sender: Any?) { post(.folioRecognizeText) }
 
     @objc private func showFormFields(_ sender: Any?) {
-        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else { return }
+        guard let controller = activeDocumentWindowController else { return }
         controller.state.showFormFields()
     }
 
@@ -224,17 +236,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else {
+        guard let controller = activeDocumentWindowController else {
             switch menuItem.action {
-            case #selector(printDocument(_:)), #selector(undoDocument(_:)), #selector(redoDocument(_:)), #selector(recognizeText(_:)), #selector(showFormFields(_:)):
+            case #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)), #selector(revertDocument(_:)), #selector(printDocument(_:)), #selector(undoDocument(_:)), #selector(redoDocument(_:)), #selector(recognizeText(_:)), #selector(showFormFields(_:)):
                 return false
             default:
                 return true
             }
         }
         switch menuItem.action {
+        case #selector(saveDocument(_:)):
+            return controller.editorDocument.isDocumentEdited
+        case #selector(saveDocumentAs(_:)):
+            return true
+        case #selector(revertDocument(_:)):
+            return controller.editorDocument.fileURL != nil && controller.editorDocument.isDocumentEdited
         case #selector(printDocument(_:)):
-            return controller.editorDocument.canPrint
+            return controller.editorDocument.canPrint && NSApp.keyWindow?.sheetParent == nil
         case #selector(undoDocument(_:)):
             return controller.editorDocument.undoManager?.canUndo == true
         case #selector(redoDocument(_:)):
@@ -248,8 +266,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    private var activeDocumentWindow: NSWindow? {
+        var window = NSApp.keyWindow
+        while let parent = window?.sheetParent {
+            window = parent
+        }
+        return window
+    }
+
+    private var activeDocumentWindowController: PDFWindowController? {
+        activeDocumentWindow?.windowController as? PDFWindowController
+    }
+
     private func post(_ name: Notification.Name, object: Any? = nil) {
-        let target: Any? = object ?? NSApp.keyWindow
+        let target: Any? = object ?? activeDocumentWindow
         NotificationCenter.default.post(name: name, object: target)
     }
 

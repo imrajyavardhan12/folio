@@ -184,6 +184,33 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertFalse(document.isDocumentEdited)
     }
 
+    func testSuccessfulSaveClearsForcedDirtyAfterMixedUndo() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeFormData(), ofType: "com.adobe.pdf")
+        guard let page = document.pdfDocument?.page(at: 0),
+              let widget = page.annotations.first else { return XCTFail("Missing form widget") }
+        let pdfViewModel = PDFViewModel()
+        pdfViewModel.connect(pdfView: PDFView(), document: document)
+        document.undoManager?.groupsByEvent = false
+        document.undoManager?.beginUndoGrouping()
+        document.rotatePages(at: [0], by: 90)
+        document.undoManager?.endUndoGrouping()
+        document.undoManager?.beginUndoGrouping()
+        widget.widgetStringValue = "Alice"
+        pdfViewModel.flushFormState()
+        document.undoManager?.endUndoGrouping()
+        document.undoManager?.undo()
+        document.refreshDocumentChangeCount()
+        XCTAssertTrue(document.isDocumentEdited)
+
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("folio-mixed-save-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try document.writeSafely(to: destination, ofType: "com.adobe.pdf", for: .saveAsOperation)
+        document.refreshDocumentChangeCount()
+        XCTAssertFalse(document.isDocumentEdited)
+    }
+
     func testNilAndEmptyFormValuesRemainDistinctForDirtyTracking() throws {
         let document = PDFEditorDocument()
         try document.read(from: makeFormData(), ofType: "com.adobe.pdf")
@@ -258,15 +285,23 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertEqual(fields.map(\.kind), [.checkbox, .radio, .radio, .unsupported, .choice])
         XCTAssertEqual(fields.last?.choices, ["Red", "Blue"])
 
-        guard let checkbox = fields.first, let choice = fields.last else { return XCTFail("Missing form fields") }
+        guard let checkbox = fields.first,
+              let firstRadio = fields.dropFirst().first,
+              let secondRadio = fields.dropFirst(2).first,
+              let choice = fields.last else { return XCTFail("Missing form fields") }
         document.updateFormField(checkbox, isOn: false)
+        document.updateFormField(firstRadio, isOn: true)
         document.updateFormField(choice, stringValue: "Red")
 
         XCTAssertFalse(document.formFieldIsOn(checkbox))
+        XCTAssertTrue(document.formFieldIsOn(firstRadio))
+        XCTAssertFalse(document.formFieldIsOn(secondRadio))
         XCTAssertEqual(document.formFieldValue(for: choice), "Red")
         let reopened = PDFDocument(data: try document.serializedData())
         let reopenedFields = reopened?.page(at: 0)?.annotations.filter { $0.type == "Widget" } ?? []
         XCTAssertEqual(reopenedFields.first?.buttonWidgetState.rawValue, 0)
+        XCTAssertEqual(reopenedFields.first { $0.buttonWidgetStateString == "A" }?.buttonWidgetState.rawValue, 1)
+        XCTAssertEqual(reopenedFields.first { $0.buttonWidgetStateString == "B" }?.buttonWidgetState.rawValue, 0)
         XCTAssertEqual(reopenedFields.first { $0.fieldName == "color" }?.widgetStringValue, "Red")
     }
 

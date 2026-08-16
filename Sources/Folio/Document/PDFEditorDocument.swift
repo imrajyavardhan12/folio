@@ -49,6 +49,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     private nonisolated func markCurrentContentAsSaved() {
         let update: @MainActor @Sendable () -> Void = {
             self.savedContentFingerprint = self.contentFingerprint()
+            self.forceDirtyAfterFormUndo = false
         }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
@@ -244,20 +245,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
             guard let page = pdf.page(at: pageIndex) else { return [] }
             return page.annotations.enumerated().compactMap { (annotationIndex, annotation) -> FormFieldDescriptor? in
                 guard annotation.type == "Widget" else { return nil }
-                let kind: FormFieldKind
-                if annotation.widgetFieldType == .text {
-                    kind = .text
-                } else if annotation.widgetFieldType == .choice {
-                    kind = .choice
-                } else if annotation.widgetFieldType == .button {
-                    switch annotation.widgetControlType.rawValue {
-                    case 1: kind = .radio
-                    case 2: kind = .checkbox
-                    default: kind = .unsupported
-                    }
-                } else {
-                    kind = .unsupported
-                }
+                let kind = formFieldKind(for: annotation)
                 let fieldName = annotation.fieldName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let baseLabel = fieldName.isEmpty ? "Field \(annotationIndex + 1)" : fieldName
                 let stateLabel = annotation.buttonWidgetStateString.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -285,25 +273,48 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
 
     func updateFormField(_ descriptor: FormFieldDescriptor, stringValue: String? = nil, isOn: Bool? = nil) {
         guard canEditForms,
-              let annotation = formAnnotation(for: descriptor) else { return }
+              descriptor.kind != .unsupported,
+              (stringValue == nil || descriptor.kind == .text || descriptor.kind == .choice),
+              (isOn == nil || descriptor.kind == .checkbox || descriptor.kind == .radio),
+              let annotation = formAnnotation(for: descriptor),
+              formFieldKind(for: annotation) == descriptor.kind else { return }
         let before = formValueSnapshot()
         if let stringValue {
             annotation.widgetStringValue = stringValue
         }
         if let isOn {
-            annotation.buttonWidgetState = PDFWidgetCellState(rawValue: isOn ? 1 : 0)!
             if isOn,
                descriptor.kind == .radio,
-               let fieldName = annotation.fieldName {
-                for pageIndex in 0..<pdfDocument!.pageCount {
-                    for other in pdfDocument!.page(at: pageIndex)?.annotations ?? [] where
-                        other.type == "Widget" && other.fieldName == fieldName && other !== annotation {
+               let fieldName = annotation.fieldName,
+               let pdf = pdfDocument {
+                for pageIndex in 0..<pdf.pageCount {
+                    for other in pdf.page(at: pageIndex)?.annotations ?? [] where
+                        other.type == "Widget" &&
+                        other.widgetFieldType == .button &&
+                        other.widgetControlType.rawValue == 1 &&
+                        other.fieldName == fieldName &&
+                        other !== annotation {
                         other.buttonWidgetState = PDFWidgetCellState(rawValue: 0)!
                     }
                 }
             }
+            annotation.buttonWidgetState = PDFWidgetCellState(rawValue: isOn ? 1 : 0)!
+            if isOn, descriptor.kind == .radio {
+                annotation.widgetStringValue = annotation.buttonWidgetStateString
+            }
         }
         recordFormEdit(before: before)
+    }
+
+    private func formFieldKind(for annotation: PDFAnnotation) -> FormFieldKind {
+        if annotation.widgetFieldType == .text { return .text }
+        if annotation.widgetFieldType == .choice { return .choice }
+        guard annotation.widgetFieldType == .button else { return .unsupported }
+        switch annotation.widgetControlType.rawValue {
+        case 1: return .radio
+        case 2: return .checkbox
+        default: return .unsupported
+        }
     }
 
     private func formAnnotation(for descriptor: FormFieldDescriptor) -> PDFAnnotation? {
