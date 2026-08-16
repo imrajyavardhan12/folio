@@ -159,6 +159,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         pdfDocument = document
         pageCount = document.pageCount
         revision &+= 1
+        NotificationCenter.default.post(name: .folioDocumentContentDidChange, object: self)
     }
 
     @discardableResult

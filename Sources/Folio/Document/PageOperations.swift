@@ -35,6 +35,7 @@ extension DocumentViewState {
         panel.canChooseDirectories = false
         panel.begin { [weak self] response in
             guard let self, response == .OK else { return }
+            self.clearSearch()
             let insertionIndex = self.selectedPages.sorted().first ?? self.currentPageIndex
             var nextIndex = insertionIndex
             for url in panel.urls {

@@ -323,7 +323,8 @@ final class DocumentViewState: ObservableObject {
 
     func searchResultPage(_ selection: PDFSelection) -> Int? {
         guard let page = selection.pages.first, let pdf = document.pdfDocument else { return nil }
-        return pdf.index(for: page)
+        let index = pdf.index(for: page)
+        return index == NSNotFound ? nil : index
     }
 
     func selectNextSearchResult() {
@@ -368,6 +369,7 @@ final class DocumentViewState: ObservableObject {
 
     func deleteSelectedPages() {
         guard selectedPages.count < pageCount else { return }
+        clearSearch()
         let deleted = document.deletePages(at: selectedPages)
         guard deleted else { return }
         normalizeSelection()
@@ -375,17 +377,20 @@ final class DocumentViewState: ObservableObject {
 
     func rotateSelectedPages(by degrees: Int) {
         guard !selectedPages.isEmpty else { return }
+        clearSearch()
         document.rotatePages(at: selectedPages, by: degrees)
     }
 
     func duplicateSelectedPages() {
         guard !selectedPages.isEmpty else { return }
+        clearSearch()
         document.duplicatePages(at: selectedPages)
         normalizeSelection()
     }
 
     func movePage(from source: Int, to target: Int) {
         guard document.canEditPages, source != target else { return }
+        clearSearch()
         document.movePage(from: source, to: target)
         let adjustedTarget = target > source ? target - 1 : target
         selectedPages = [max(0, min(adjustedTarget, max(0, pageCount - 1)))]

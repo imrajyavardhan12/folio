@@ -92,6 +92,6 @@ private struct SearchResultRow: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
-        .accessibilityLabel("Search result \(index + 1), page \(state.searchResultPage(selection).map { $0 + 1 } ?? 0)")
+        .accessibilityLabel("Search result \(index + 1), \(state.searchResultPage(selection).map { "page \($0 + 1)" } ?? "page unavailable")")
     }
 }

@@ -198,6 +198,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
 
     func clearSearchHighlights() {
         pdfView?.highlightedSelections = nil
+        pdfView?.clearSelection()
     }
 
     func applyMarkup(_ tool: MarkupTool) {

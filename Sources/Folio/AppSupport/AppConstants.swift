@@ -18,6 +18,7 @@ extension Notification.Name {
     static let folioRecognizeText = Notification.Name("Folio.RecognizeText")
     static let folioDocumentDidOpen = Notification.Name("Folio.DocumentDidOpen")
     static let folioDocumentDidClose = Notification.Name("Folio.DocumentDidClose")
+    static let folioDocumentContentDidChange = Notification.Name("Folio.DocumentContentDidChange")
 }
 
 enum FolioError: LocalizedError {

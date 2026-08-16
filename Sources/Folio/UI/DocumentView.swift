@@ -68,6 +68,9 @@ struct DocumentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .folioPreviousSearchResult)) { _ in
             state.selectPreviousSearchResult()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .folioDocumentContentDidChange, object: document)) { _ in
+            state.clearSearch()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .folioPrint)) { _ in
             guard document.windowControllers.first?.window?.isKeyWindow == true else { return }
             printDocument()
