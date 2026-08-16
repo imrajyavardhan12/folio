@@ -31,6 +31,32 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertEqual(reopened?.page(at: 0)?.annotations.first?.type, "Ink")
     }
 
+    func testMarkupAnnotationsRoundTrip() throws {
+        let document = try makeEditorDocument(pageCount: 1)
+        guard let page = document.pdfDocument?.page(at: 0) else { return XCTFail("Missing page") }
+        let bounds = CGRect(x: 40, y: 40, width: 120, height: 24)
+
+        document.performMutation(named: "Add Markup") {
+            for subtype in [PDFAnnotationSubtype.highlight, .underline, .strikeOut] {
+                let annotation = PDFAnnotation(bounds: bounds, forType: subtype, withProperties: nil)
+                annotation.contents = "Markup"
+                page.addAnnotation(annotation)
+            }
+            let textBox = PDFAnnotation(bounds: bounds.offsetBy(dx: 0, dy: 100), forType: .freeText, withProperties: nil)
+            textBox.contents = "Text box"
+            page.addAnnotation(textBox)
+            let note = PDFAnnotation(bounds: bounds.offsetBy(dx: 0, dy: 140), forType: .text, withProperties: nil)
+            note.contents = "Note"
+            page.addAnnotation(note)
+        }
+
+        let annotations = PDFDocument(data: try document.serializedData())?.page(at: 0)?.annotations ?? []
+        let substantiveTypes = Set(annotations.compactMap(\.type)).subtracting(["Popup"])
+        XCTAssertEqual(substantiveTypes, Set(["Highlight", "Underline", "StrikeOut", "FreeText", "Text"]))
+        XCTAssertTrue(annotations.contains { $0.contents == "Text box" })
+        XCTAssertTrue(annotations.contains { $0.contents == "Note" })
+    }
+
     func testReorderPreservesPageIdentity() throws {
         let document = try makeTaggedEditorDocument(pageCount: 3)
 
@@ -186,6 +212,28 @@ final class PDFEditorDocumentTests: XCTestCase {
         document.refreshDocumentChangeCount()
         XCTAssertFalse(document.isDocumentEdited)
         XCTAssertEqual(PDFDocument(url: destination)?.page(at: 0)?.rotation, 90)
+    }
+
+    func testFormWidgetAppearanceChangesWhenStateChanges() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeRichFormData(), ofType: "com.adobe.pdf")
+        guard let page = document.pdfDocument?.page(at: 0),
+              let checkbox = page.annotations.first(where: { $0.fieldName == "agree" }) else {
+            return XCTFail("Missing checkbox")
+        }
+        let before = page.thumbnail(of: CGSize(width: 320, height: 420), for: .mediaBox).tiffRepresentation
+        checkbox.buttonWidgetState = PDFWidgetCellState(rawValue: 0)!
+        let after = page.thumbnail(of: CGSize(width: 320, height: 420), for: .mediaBox).tiffRepresentation
+
+        XCTAssertNotNil(before)
+        XCTAssertNotNil(after)
+        XCTAssertNotEqual(before, after)
+
+        let reopened = PDFDocument(data: try document.serializedData())
+        let saved = reopened?.page(at: 0)?.thumbnail(of: CGSize(width: 320, height: 420), for: .mediaBox).tiffRepresentation
+        XCTAssertNotNil(saved)
+        XCTAssertNotEqual(before, saved)
+        XCTAssertEqual(after, saved)
     }
 
     func testButtonAndChoiceFormValuesRoundTrip() throws {

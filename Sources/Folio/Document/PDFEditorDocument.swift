@@ -121,6 +121,12 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         }
     }
 
+    func markCurrentContentAsLoaded() {
+        savedContentFingerprint = contentFingerprint()
+        forceDirtyAfterFormUndo = false
+        updateChangeCount(.changeCleared)
+    }
+
     override func makeWindowControllers() {
         let controller = PDFWindowController(document: self)
         addWindowController(controller)
@@ -313,6 +319,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         pdfDocument = document
         pageCount = document.pageCount
         revision &+= 1
+        forceDirtyAfterFormUndo = false
         lastRecordedFormSnapshot = formValueSnapshot()
         NotificationCenter.default.post(name: .folioDocumentContentDidChange, object: self)
     }

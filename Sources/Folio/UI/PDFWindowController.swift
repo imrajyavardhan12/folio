@@ -106,6 +106,7 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
             guard response == .alertFirstButtonReturn else { return }
             if pdf.unlock(withPassword: field.stringValue) {
                 document.install(pdf)
+                document.markCurrentContentAsLoaded()
             } else {
                 let failure = NSAlert()
                 failure.alertStyle = .warning
