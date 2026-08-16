@@ -120,7 +120,6 @@ struct DocumentView: View {
     private func printDocument() {
         guard let pdf = document.pdfDocument,
               let window = hostWindow,
-              window.isKeyWindow,
               document.canPrint else { return }
         let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
         let operation = pdf.printOperation(for: printInfo, scalingMode: .pageScaleToFit, autoRotate: true)

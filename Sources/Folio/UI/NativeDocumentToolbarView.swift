@@ -322,7 +322,8 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
             moreMenu.items.first(where: { $0.title == title })?.isEnabled = pageEditEnabled
         }
         moreMenu.items.first(where: { $0.title == "Extract Pages…" })?.isEnabled = document.canExtractPages && !state.selectedPages.isEmpty
-        moreMenu.items.first(where: { $0.title == "Print…" })?.isEnabled = document.canPrint
+        let documentWindow = state.pdfViewModel.pdfView?.window
+        moreMenu.items.first(where: { $0.title == "Print…" })?.isEnabled = document.canPrint && documentWindow?.attachedSheet == nil
         moreMenu.items.first(where: { $0.title == "Delete Pages" })?.isEnabled = pageEditEnabled && document.pageCount > 1 && state.selectedPages.count < document.pageCount
     }
 
@@ -420,10 +421,9 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
     @objc private func extractPages(_ sender: Any?) { state.extractSelectedPages() }
     @objc private func saveCopy(_ sender: Any?) { state.saveCopy() }
     @objc private func printDocument(_ sender: Any?) {
-        NotificationCenter.default.post(
-            name: .folioPrint,
-            object: state.pdfViewModel.pdfView?.window ?? state.document.activeWindow
-        )
+        guard let window = state.pdfViewModel.pdfView?.window,
+              window.attachedSheet == nil else { return }
+        NotificationCenter.default.post(name: .folioPrint, object: window)
     }
     @objc private func deletePages(_ sender: Any?) { state.deleteSelectedPages() }
 }

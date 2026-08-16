@@ -5,6 +5,7 @@ import Foundation
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var welcomeWindowController: WelcomeWindowController?
     private weak var recentMenu: NSMenu?
+    private weak var lastActiveDocumentWindow: NSWindow?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -265,7 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case #selector(revertDocument(_:)):
             return controller.editorDocument.fileURL != nil && controller.editorDocument.isDocumentEdited && !controller.editorDocument.isOCRInProgress
         case #selector(printDocument(_:)):
-            return controller.editorDocument.canPrint && NSApp.keyWindow?.sheetParent == nil
+            return controller.editorDocument.canPrint && controller.window?.attachedSheet == nil
         case #selector(undoDocument(_:)):
             return !controller.editorDocument.isOCRInProgress && controller.editorDocument.undoManager?.canUndo == true
         case #selector(redoDocument(_:)):
@@ -284,7 +285,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         while let parent = window?.sheetParent {
             window = parent
         }
-        return window
+        if let window, isOwnedDocumentWindow(window) {
+            return window
+        }
+        if let lastActiveDocumentWindow,
+           lastActiveDocumentWindow.isVisible,
+           isOwnedDocumentWindow(lastActiveDocumentWindow) {
+            return lastActiveDocumentWindow
+        }
+        return NSDocumentController.shared.documents
+            .compactMap { $0 as? PDFEditorDocument }
+            .flatMap(\.windowControllers)
+            .compactMap(\.window)
+            .last(where: { $0.isVisible && isOwnedDocumentWindow($0) })
+    }
+
+    private func isOwnedDocumentWindow(_ window: NSWindow) -> Bool {
+        guard let controller = window.windowController as? PDFWindowController,
+              controller.editorDocument.windowControllers.contains(where: { $0.window === window }) else {
+            return false
+        }
+        return NSDocumentController.shared.documents.contains { $0 === controller.editorDocument }
     }
 
     private var activeDocumentWindowController: PDFWindowController? {
@@ -326,12 +347,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func documentDidOpen(_ notification: Notification) {
+        if let document = notification.object as? PDFEditorDocument,
+           let window = document.windowControllers.compactMap(\.window).first(where: { $0.isVisible })
+               ?? document.windowControllers.compactMap(\.window).first {
+            lastActiveDocumentWindow = window
+        }
         closeWelcomeWindow()
     }
 
     @objc private func documentWindowBecameKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               window.windowController is PDFWindowController else { return }
+        lastActiveDocumentWindow = window
         closeWelcomeWindow()
     }
 
