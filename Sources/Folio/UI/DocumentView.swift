@@ -10,6 +10,10 @@ struct DocumentView: View {
         VStack(spacing: 0) {
             SearchResultsView(state: state)
 
+            if document.formEditingDenied {
+                FormPermissionBanner()
+            }
+
             HStack(spacing: 0) {
                 if state.isSidebarVisible {
                     SidebarView(document: document, state: state)
@@ -70,9 +74,9 @@ struct DocumentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .folioDocumentContentDidChange, object: document)) { _ in
             state.clearSearch()
+            state.pdfViewModel.resetFormMonitoring()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioPrint)) { _ in
-            guard document.windowControllers.first?.window?.isKeyWindow == true else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .folioPrint, object: document)) { _ in
             printDocument()
         }
         .onReceive(NotificationCenter.default.publisher(for: .folioRecognizeText)) { _ in
@@ -88,11 +92,31 @@ struct DocumentView: View {
     }
 
     private func printDocument() {
-        guard let pdf = document.pdfDocument, let window = document.windowControllers.first?.window else { return }
-        guard !pdf.isLocked else { return }
+        guard let pdf = document.pdfDocument,
+              let window = document.windowControllers.first(where: { $0.window?.isKeyWindow == true })?.window,
+              document.canPrint else { return }
         let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
         let operation = pdf.printOperation(for: printInfo, scalingMode: .pageScaleToFit, autoRotate: true)
         operation?.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+}
+
+private struct FormPermissionBanner: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.doc")
+                .foregroundStyle(.secondary)
+            Text("Form filling is disabled by this PDF's permissions.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.regularMaterial)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Form filling is disabled by this PDF's permissions")
     }
 }
 

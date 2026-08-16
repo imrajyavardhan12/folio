@@ -1,5 +1,10 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
+
+extension UTType {
+    static let folioPageIndex = UTType(exportedAs: "com.rvs.folio.page-index")
+}
 
 extension Notification.Name {
     static let folioToggleSearch = Notification.Name("Folio.ToggleSearch")

@@ -33,6 +33,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
     private var formMonitor: Timer?
     private var formTimerTarget: FormMonitorTimerTarget?
     private var lastFormFingerprint: Int?
+    private var lastFormSnapshot: [PDFEditorDocument.FormValueSnapshot] = []
 
     func connect(pdfView: PDFView, document: PDFEditorDocument) {
         if observedView !== pdfView {
@@ -399,6 +400,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
               document.canEditForms,
               let fingerprint = document.formValueFingerprint() else { return }
         lastFormFingerprint = fingerprint
+        lastFormSnapshot = document.formValueSnapshot()
         let target = FormMonitorTimerTarget(owner: self)
         formTimerTarget = target
         formMonitor = Timer.scheduledTimer(timeInterval: 0.25, target: target, selector: #selector(FormMonitorTimerTarget.tick(_:)), userInfo: nil, repeats: true)
@@ -409,6 +411,12 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         formMonitor = nil
         formTimerTarget = nil
         lastFormFingerprint = nil
+        lastFormSnapshot = []
+    }
+
+    func resetFormMonitoring() {
+        stopFormMonitoring()
+        startFormMonitorIfNeeded()
     }
 
     fileprivate func formMonitorTick() {
@@ -423,8 +431,10 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         if lastFormFingerprint == nil {
             lastFormFingerprint = current
         } else if current != lastFormFingerprint {
+            let before = lastFormSnapshot
             lastFormFingerprint = current
-            document.markFormEdited()
+            lastFormSnapshot = document.formValueSnapshot()
+            document.recordFormEdit(before: before)
         }
     }
 

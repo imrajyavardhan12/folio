@@ -314,6 +314,7 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
             moreMenu.items.first(where: { $0.title == title })?.isEnabled = pageEditEnabled
         }
         moreMenu.items.first(where: { $0.title == "Extract Pages…" })?.isEnabled = document.canExtractPages && !state.selectedPages.isEmpty
+        moreMenu.items.first(where: { $0.title == "Print…" })?.isEnabled = document.canPrint
         moreMenu.items.first(where: { $0.title == "Delete Pages" })?.isEnabled = pageEditEnabled && document.pageCount > 1 && state.selectedPages.count < document.pageCount
     }
 
@@ -409,6 +410,6 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
     @objc private func duplicatePages(_ sender: Any?) { state.duplicateSelectedPages() }
     @objc private func extractPages(_ sender: Any?) { state.extractSelectedPages() }
     @objc private func saveCopy(_ sender: Any?) { state.saveCopy() }
-    @objc private func printDocument(_ sender: Any?) { NotificationCenter.default.post(name: .folioPrint, object: nil) }
+    @objc private func printDocument(_ sender: Any?) { NotificationCenter.default.post(name: .folioPrint, object: state.document) }
     @objc private func deletePages(_ sender: Any?) { state.deleteSelectedPages() }
 }

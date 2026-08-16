@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var welcomeWindowController: WelcomeWindowController?
     private weak var recentMenu: NSMenu?
 
@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         for document in NSDocumentController.shared.documents.compactMap({ $0 as? PDFEditorDocument }) {
             document.flushFormStates()
+            document.refreshDocumentChangeCount()
         }
         guard NSDocumentController.shared.hasEditedDocuments else { return .terminateNow }
         NSDocumentController.shared.reviewUnsavedDocuments(
@@ -85,14 +86,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fileMenu.addItem(menuItem("Revert to Saved", action: #selector(NSDocument.revertToSaved(_:)), key: ""))
         fileMenu.addItem(.separator())
         fileMenu.addItem(menuItem("Save a Copy…", action: #selector(saveCopy(_:)), key: "", target: self))
-        fileMenu.addItem(menuItem("Print…", action: #selector(NSDocument.printDocument(_:)), key: "p"))
+        fileMenu.addItem(menuItem("Print…", action: #selector(printDocument(_:)), key: "p", target: self))
         let fileMenuItem = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
         fileMenuItem.submenu = fileMenu
         mainMenu.addItem(fileMenuItem)
 
         let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(menuItem("Undo", action: #selector(UndoManager.undo), key: "z"))
-        editMenu.addItem(menuItem("Redo", action: #selector(UndoManager.redo), key: "z", modifiers: [.command, .shift]))
+        editMenu.addItem(menuItem("Undo", action: #selector(undoDocument(_:)), key: "z", target: self))
+        editMenu.addItem(menuItem("Redo", action: #selector(redoDocument(_:)), key: "z", modifiers: [.command, .shift], target: self))
         editMenu.addItem(.separator())
         editMenu.addItem(menuItem("Cut", action: #selector(NSText.cut(_:)), key: "x"))
         editMenu.addItem(menuItem("Copy", action: #selector(NSText.copy(_:)), key: "c"))
@@ -175,6 +176,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.state.saveCopy()
     }
 
+    @objc private func printDocument(_ sender: Any?) {
+        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController,
+              controller.editorDocument.canPrint else { return }
+        post(.folioPrint, object: controller.editorDocument)
+    }
+
+    @objc private func undoDocument(_ sender: Any?) {
+        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else { return }
+        controller.state.pdfViewModel.flushFormState()
+        controller.editorDocument.undoManager?.undo()
+        controller.editorDocument.refreshDocumentChangeCount()
+    }
+
+    @objc private func redoDocument(_ sender: Any?) {
+        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else { return }
+        controller.state.pdfViewModel.flushFormState()
+        controller.editorDocument.undoManager?.redo()
+        controller.editorDocument.refreshDocumentChangeCount()
+    }
+
     @objc private func toggleSidebar(_ sender: Any?) { post(.folioToggleSidebar) }
     @objc private func fitWidth(_ sender: Any?) { post(.folioFitWidth) }
     @objc private func fitPage(_ sender: Any?) { post(.folioFitPage) }
@@ -196,8 +217,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.runModal()
     }
 
-    private func post(_ name: Notification.Name) {
-        NotificationCenter.default.post(name: name, object: nil)
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else {
+            switch menuItem.action {
+            case #selector(printDocument(_:)), #selector(undoDocument(_:)), #selector(redoDocument(_:)):
+                return false
+            default:
+                return true
+            }
+        }
+        switch menuItem.action {
+        case #selector(printDocument(_:)):
+            return controller.editorDocument.canPrint
+        case #selector(undoDocument(_:)):
+            return controller.editorDocument.undoManager?.canUndo == true
+        case #selector(redoDocument(_:)):
+            return controller.editorDocument.undoManager?.canRedo == true
+        default:
+            return true
+        }
+    }
+
+    private func post(_ name: Notification.Name, object: Any? = nil) {
+        NotificationCenter.default.post(name: name, object: object)
     }
 
     private func open(urls: [URL]) {

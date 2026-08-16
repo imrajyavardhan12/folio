@@ -13,6 +13,10 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     @Published private(set) var pageCount = 0
     @Published private(set) var revision = 0
     @Published private(set) var loadingError: Error?
+    let documentIdentity = UUID().uuidString
+    private var savedContentFingerprint: Int?
+    private var forceDirtyAfterFormUndo = false
+    private var lastRecordedFormSnapshot: [FormValueSnapshot]?
 
     override init() {
         super.init()
@@ -40,10 +44,24 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         installLoadedDocument(loaded)
     }
 
+    private nonisolated func markCurrentContentAsSaved() {
+        let update: @MainActor @Sendable () -> Void = {
+            self.savedContentFingerprint = self.contentFingerprint()
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                update()
+            }
+        } else {
+            DispatchQueue.main.sync(execute: update)
+        }
+    }
+
     private nonisolated func installLoadedDocument(_ loaded: PDFDocument) {
         let transfer = PDFDocumentTransfer(document: loaded)
         let apply: @MainActor @Sendable () -> Void = {
             self.install(transfer.document)
+            self.savedContentFingerprint = self.contentFingerprint()
             self.loadingError = nil
             self.updateChangeCount(.changeCleared)
         }
@@ -60,13 +78,27 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         try serializedData()
     }
 
+    override func writeSafely(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType) throws {
+        try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
+        if saveOperation == .saveOperation || saveOperation == .saveAsOperation {
+            markCurrentContentAsSaved()
+        }
+    }
+
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         flushFormStates()
+        refreshDocumentChangeCount()
         super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    private func flushPendingFormEdits() {
+        guard let snapshot = lastRecordedFormSnapshot else { return }
+        recordFormEdit(before: snapshot)
     }
 
     func flushFormStates() {
         let flush = {
+            self.flushPendingFormEdits()
             for controller in self.windowControllers {
                 (controller as? PDFWindowController)?.state.pdfViewModel.flushFormState()
             }
@@ -77,6 +109,15 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
             }
         } else {
             DispatchQueue.main.sync(execute: flush)
+        }
+    }
+
+    func refreshDocumentChangeCount() {
+        if forceDirtyAfterFormUndo {
+            forceDirtyAfterFormUndo = false
+            updateChangeCount(.changeDone)
+        } else {
+            synchronizeDocumentChangeCount()
         }
     }
 
@@ -130,13 +171,39 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         guard let replacement = PDFDocument(data: data), replacement.pageCount == pageCount else {
             throw FolioError.cannotWritePDF
         }
+        flushFormStates()
         guard let before = pdfDocument?.dataRepresentation() else { throw FolioError.noPDFData }
         install(replacement)
         updateChangeCount(.changeDone)
         undoManager?.registerUndo(withTarget: self) { target in
-            target.restore(snapshot: before, actionName: actionName)
+            target.restore(snapshot: before, actionName: actionName, changeType: .changeUndone)
         }
         undoManager?.setActionName(actionName)
+    }
+
+    struct FormValueSnapshot: Equatable {
+        let pageIndex: Int
+        let annotationIndex: Int
+        let widgetStringValue: String?
+        let buttonWidgetState: Int
+        let buttonWidgetStateString: String
+    }
+
+    func formValueSnapshot() -> [FormValueSnapshot] {
+        guard let pdf = pdfDocument else { return [] }
+        return (0..<pdf.pageCount).flatMap { pageIndex in
+            guard let page = pdf.page(at: pageIndex) else { return [FormValueSnapshot]() }
+            return page.annotations.enumerated().compactMap { annotationIndex, annotation in
+                guard annotation.type == "Widget" else { return nil }
+                return FormValueSnapshot(
+                    pageIndex: pageIndex,
+                    annotationIndex: annotationIndex,
+                    widgetStringValue: annotation.widgetStringValue,
+                    buttonWidgetState: annotation.buttonWidgetState.rawValue,
+                    buttonWidgetStateString: annotation.buttonWidgetStateString
+                )
+            }
+        }
     }
 
     func formValueFingerprint(for pages: [PDFPage]? = nil) -> Int? {
@@ -157,8 +224,51 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         return hasWidgets ? hasher.finalize() : nil
     }
 
+    func recordFormEdit(before snapshot: [FormValueSnapshot]) {
+        let after = formValueSnapshot()
+        let authoritativeBefore = lastRecordedFormSnapshot ?? snapshot
+        guard authoritativeBefore != after else { return }
+        lastRecordedFormSnapshot = after
+        let preserveDirty = isDocumentEdited
+        registerFormUndo(before: authoritativeBefore, after: after, preserveDirty: preserveDirty)
+        markFormEdited()
+    }
+
+    private func registerFormUndo(before: [FormValueSnapshot], after: [FormValueSnapshot], preserveDirty: Bool) {
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.applyFormSnapshot(before, preserveDirty: preserveDirty)
+            target.registerFormRedo(before: before, after: after, preserveDirty: preserveDirty)
+        }
+        undoManager?.setActionName("Form Edit")
+    }
+
+    private func registerFormRedo(before: [FormValueSnapshot], after: [FormValueSnapshot], preserveDirty: Bool) {
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.applyFormSnapshot(after, preserveDirty: preserveDirty)
+            target.registerFormUndo(before: before, after: after, preserveDirty: preserveDirty)
+        }
+        undoManager?.setActionName("Form Edit")
+    }
+
+    private func applyFormSnapshot(_ snapshot: [FormValueSnapshot], preserveDirty: Bool) {
+        guard let pdf = pdfDocument else { return }
+        for value in snapshot {
+            guard let page = pdf.page(at: value.pageIndex),
+                  page.annotations.indices.contains(value.annotationIndex) else { continue }
+            let annotation = page.annotations[value.annotationIndex]
+            guard annotation.type == "Widget" else { continue }
+            annotation.widgetStringValue = value.widgetStringValue
+            annotation.buttonWidgetState = PDFWidgetCellState(rawValue: value.buttonWidgetState) ?? .init(rawValue: 0)!
+            annotation.buttonWidgetStateString = value.buttonWidgetStateString
+        }
+        revision &+= 1
+        lastRecordedFormSnapshot = formValueSnapshot()
+        forceDirtyAfterFormUndo = preserveDirty
+        synchronizeDocumentChangeCount()
+        NotificationCenter.default.post(name: .folioDocumentContentDidChange, object: self)
+    }
+
     func markFormEdited() {
-        guard !isDocumentEdited else { return }
         revision &+= 1
         updateChangeCount(.changeDone)
     }
@@ -178,6 +288,22 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         return !pdf.isEncrypted || pdf.allowsFormFieldEntry
     }
 
+    var hasFormFields: Bool {
+        guard let pdf = pdfDocument else { return false }
+        return (0..<pdf.pageCount).contains { index in
+            pdf.page(at: index)?.annotations.contains(where: { $0.type == "Widget" }) == true
+        }
+    }
+
+    var formEditingDenied: Bool {
+        hasFormFields && pdfDocument?.isLocked == false && !canEditForms
+    }
+
+    var canPrint: Bool {
+        guard let pdf = pdfDocument, !pdf.isLocked else { return false }
+        return !pdf.isEncrypted || pdf.allowsPrinting
+    }
+
     var canExtractPages: Bool {
         guard let pdf = pdfDocument, !pdf.isLocked else { return false }
         return !pdf.isEncrypted || pdf.allowsCopying
@@ -187,6 +313,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         pdfDocument = document
         pageCount = document.pageCount
         revision &+= 1
+        lastRecordedFormSnapshot = formValueSnapshot()
         NotificationCenter.default.post(name: .folioDocumentContentDidChange, object: self)
     }
 
@@ -275,24 +402,65 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     }
 
     func performMutation(named actionName: String, _ mutation: () -> Void) {
+        flushFormStates()
         guard let pdf = pdfDocument, let before = pdf.dataRepresentation() else { return }
         mutation()
         revision &+= 1
         pageCount = pdf.pageCount
+        lastRecordedFormSnapshot = formValueSnapshot()
         updateChangeCount(.changeDone)
         undoManager?.registerUndo(withTarget: self) { target in
-            target.restore(snapshot: before, actionName: actionName)
+            target.restore(snapshot: before, actionName: actionName, changeType: .changeUndone)
         }
+        undoManager?.setActionName(actionName)
+        NotificationCenter.default.post(name: .folioDocumentContentDidChange, object: self)
+    }
+
+    private func restore(snapshot: Data, actionName: String, changeType: NSDocument.ChangeType) {
+        guard let current = pdfDocument?.dataRepresentation(), let restored = PDFDocument(data: snapshot) else { return }
+        let inverseChangeType: NSDocument.ChangeType = changeType == .changeUndone ? .changeRedone : .changeUndone
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.restore(snapshot: current, actionName: actionName, changeType: inverseChangeType)
+        }
+        install(restored)
+        forceDirtyAfterFormUndo = false
+        synchronizeDocumentChangeCount()
         undoManager?.setActionName(actionName)
     }
 
-    private func restore(snapshot: Data, actionName: String) {
-        guard let current = pdfDocument?.dataRepresentation(), let restored = PDFDocument(data: snapshot) else { return }
-        undoManager?.registerUndo(withTarget: self) { target in
-            target.restore(snapshot: current, actionName: actionName)
+    private func synchronizeDocumentChangeCount() {
+        guard let savedContentFingerprint,
+              let currentContentFingerprint = contentFingerprint() else { return }
+        updateChangeCount(currentContentFingerprint == savedContentFingerprint ? .changeCleared : .changeDone)
+    }
+
+    private func contentFingerprint() -> Int? {
+        guard let pdf = pdfDocument else { return nil }
+        var hasher = Hasher()
+        hasher.combine(pdf.pageCount)
+        for index in 0..<pdf.pageCount {
+            guard let page = pdf.page(at: index) else { continue }
+            hasher.combine(page.rotation)
+            hasher.combine(page.string ?? "")
+            let bounds = page.bounds(for: .mediaBox)
+            hasher.combine(bounds.origin.x)
+            hasher.combine(bounds.origin.y)
+            hasher.combine(bounds.width)
+            hasher.combine(bounds.height)
+            for annotation in page.annotations {
+                hasher.combine(annotation.type ?? "")
+                hasher.combine(annotation.contents ?? "")
+                hasher.combine(annotation.fieldName ?? "")
+                hasher.combine(annotation.widgetStringValue ?? "")
+                hasher.combine(annotation.buttonWidgetState.rawValue)
+                hasher.combine(annotation.buttonWidgetStateString)
+                let annotationBounds = annotation.bounds
+                hasher.combine(annotationBounds.origin.x)
+                hasher.combine(annotationBounds.origin.y)
+                hasher.combine(annotationBounds.width)
+                hasher.combine(annotationBounds.height)
+            }
         }
-        install(restored)
-        updateChangeCount(.changeDone)
-        undoManager?.setActionName(actionName)
+        return hasher.finalize()
     }
 }

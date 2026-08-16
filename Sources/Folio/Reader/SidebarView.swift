@@ -127,27 +127,53 @@ private struct PageRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Rotate Clockwise") { state.rotateSelectedPages(by: 90) }
-                .disabled(!document.canEditPages)
-            Button("Rotate Counterclockwise") { state.rotateSelectedPages(by: -90) }
-                .disabled(!document.canEditPages)
+            Button("Rotate Clockwise") {
+                selectContextPage()
+                state.rotateSelectedPages(by: 90)
+            }
+            .disabled(!document.canEditPages)
+            Button("Rotate Counterclockwise") {
+                selectContextPage()
+                state.rotateSelectedPages(by: -90)
+            }
+            .disabled(!document.canEditPages)
             Divider()
-            Button("Duplicate Page") { state.duplicateSelectedPages() }
-                .disabled(!document.canEditPages)
-            Button("Extract Selected Pages…") { state.extractSelectedPages() }
-                .disabled(!document.canExtractPages)
+            Button("Duplicate Page") {
+                selectContextPage()
+                state.duplicateSelectedPages()
+            }
+            .disabled(!document.canEditPages)
+            Button("Extract Selected Pages…") {
+                selectContextPage()
+                state.extractSelectedPages()
+            }
+            .disabled(!document.canExtractPages)
             Divider()
-            Button("Delete Page", role: .destructive) { state.deleteSelectedPages() }
-                .disabled(!document.canEditPages || document.pageCount <= 1 || state.selectedPages.count >= document.pageCount)
+            Button("Delete Page", role: .destructive) {
+                selectContextPage()
+                state.deleteSelectedPages()
+            }
+            .disabled(!document.canEditPages || document.pageCount <= 1)
         }
         .onDrag {
-            NSItemProvider(object: NSString(string: "\(index)"))
+            guard document.canEditPages else { return NSItemProvider() }
+            let payload = Data("\(document.documentIdentity)|\(index)".utf8)
+            let provider = NSItemProvider()
+            provider.registerDataRepresentation(forTypeIdentifier: UTType.folioPageIndex.identifier, visibility: .ownProcess) { completion in
+                completion(payload, nil)
+                return nil
+            }
+            return provider
         }
-        .disabled(!document.canEditPages)
-        .onDrop(of: [UTType.text], isTargeted: nil) { providers in
-            guard let provider = providers.first else { return false }
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.text.identifier) { data, _ in
-                guard let data, let string = String(data: data, encoding: .utf8), let source = Int(string) else { return }
+        .onDrop(of: [UTType.folioPageIndex], isTargeted: nil) { providers in
+            let documentIdentity = document.documentIdentity
+            guard document.canEditPages, let provider = providers.first else { return false }
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.folioPageIndex.identifier) { data, _ in
+                guard let data,
+                      let string = String(data: data, encoding: .utf8),
+                      let separator = string.firstIndex(of: "|"),
+                      String(string[..<separator]) == documentIdentity,
+                      let source = Int(string[string.index(after: separator)...]) else { return }
                 Task { @MainActor in
                     state.movePage(from: source, to: index)
                 }
@@ -155,8 +181,12 @@ private struct PageRow: View {
             return true
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Page \(index + 1)")
+        .accessibilityLabel(pageLabel)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func selectContextPage() {
+        state.selectPage(index)
     }
 
     private var pageLabel: String {

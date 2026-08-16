@@ -50,9 +50,11 @@ final class PDFEditorDocumentTests: XCTestCase {
 
         document.undoManager?.undo()
         XCTAssertEqual(document.pageCount, 3)
+        XCTAssertFalse(document.isDocumentEdited)
 
         document.undoManager?.redo()
         XCTAssertEqual(document.pageCount, 2)
+        XCTAssertTrue(document.isDocumentEdited)
     }
 
     func testInsertPagesPreservesAllSourcePages() throws {
@@ -105,6 +107,87 @@ final class PDFEditorDocumentTests: XCTestCase {
         }
     }
 
+    func testFormUndoDoesNotClearAnEarlierPageEdit() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeFormData(), ofType: "com.adobe.pdf")
+        guard let page = document.pdfDocument?.page(at: 0),
+              let widget = page.annotations.first else { return XCTFail("Missing form widget") }
+        let pdfViewModel = PDFViewModel()
+        pdfViewModel.connect(pdfView: PDFView(), document: document)
+
+        document.undoManager?.groupsByEvent = false
+        document.undoManager?.beginUndoGrouping()
+        document.rotatePages(at: [0], by: 90)
+        document.undoManager?.endUndoGrouping()
+        XCTAssertTrue(document.isDocumentEdited)
+        document.undoManager?.beginUndoGrouping()
+        widget.widgetStringValue = "Alice"
+        pdfViewModel.flushFormState()
+        document.undoManager?.endUndoGrouping()
+        document.undoManager?.undo()
+        document.refreshDocumentChangeCount()
+
+        XCTAssertEqual(widget.widgetStringValue, "")
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.rotation, 90)
+        XCTAssertTrue(document.isDocumentEdited)
+
+        document.undoManager?.undo()
+        document.refreshDocumentChangeCount()
+        XCTAssertFalse(document.isDocumentEdited)
+    }
+
+    func testPendingFormEditIsFlushedBeforePageMutation() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeFormData(), ofType: "com.adobe.pdf")
+        guard let page = document.pdfDocument?.page(at: 0),
+              let widget = page.annotations.first else { return XCTFail("Missing form widget") }
+        let pdfViewModel = PDFViewModel()
+        pdfViewModel.connect(pdfView: PDFView(), document: document)
+
+        widget.widgetStringValue = "Alice"
+        document.rotatePages(at: [0], by: 90)
+        document.undoManager?.undo()
+        document.refreshDocumentChangeCount()
+
+        XCTAssertEqual(widget.widgetStringValue, "Alice")
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.rotation, 0)
+
+        document.undoManager?.undo()
+        document.refreshDocumentChangeCount()
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.annotations.first?.widgetStringValue, "")
+        XCTAssertFalse(document.isDocumentEdited)
+    }
+
+    func testFailedSaveDoesNotClearDirtyState() throws {
+        let document = try makeEditorDocument(pageCount: 1)
+        document.rotatePages(at: [0], by: 90)
+        XCTAssertTrue(document.isDocumentEdited)
+
+        let missingParent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("folio-missing-\(UUID().uuidString)", isDirectory: true)
+        let destination = missingParent.appendingPathComponent("document.pdf")
+        XCTAssertThrowsError(try document.writeSafely(
+            to: destination,
+            ofType: "com.adobe.pdf",
+            for: .saveAsOperation
+        ))
+        document.refreshDocumentChangeCount()
+        XCTAssertTrue(document.isDocumentEdited)
+    }
+
+    func testSuccessfulSaveUpdatesDirtyBaseline() throws {
+        let document = try makeEditorDocument(pageCount: 1)
+        document.rotatePages(at: [0], by: 90)
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("folio-save-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: destination) }
+
+        try document.writeSafely(to: destination, ofType: "com.adobe.pdf", for: .saveAsOperation)
+        document.refreshDocumentChangeCount()
+        XCTAssertFalse(document.isDocumentEdited)
+        XCTAssertEqual(PDFDocument(url: destination)?.page(at: 0)?.rotation, 90)
+    }
+
     func testButtonAndChoiceFormValuesRoundTrip() throws {
         let document = PDFEditorDocument()
         try document.read(from: makeRichFormData(), ofType: "com.adobe.pdf")
@@ -137,6 +220,12 @@ final class PDFEditorDocumentTests: XCTestCase {
         pdfViewModel.flushFormState()
         let serialized = try document.serializedData()
 
+        XCTAssertTrue(document.isDocumentEdited)
+        document.undoManager?.undo()
+        XCTAssertEqual(widget.widgetStringValue, "")
+        XCTAssertFalse(document.isDocumentEdited)
+        document.undoManager?.redo()
+        XCTAssertEqual(widget.widgetStringValue, "Alice")
         XCTAssertTrue(document.isDocumentEdited)
         let reopened = PDFDocument(data: serialized)
         XCTAssertEqual(reopened?.page(at: 0)?.annotations.first?.widgetStringValue, "Alice")
