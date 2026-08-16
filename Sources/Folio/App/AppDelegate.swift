@@ -116,6 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         navigateMenu.addItem(menuItem("Next Page", action: #selector(nextPage(_:)), key: "]", modifiers: [.command], target: self))
         navigateMenu.addItem(menuItem("Go to Page…", action: #selector(goToPage(_:)), key: "l", target: self))
         navigateMenu.addItem(menuItem("Find…", action: #selector(find(_:)), key: "f", target: self))
+        navigateMenu.addItem(menuItem("Find Next", action: #selector(findNext(_:)), key: "g", target: self))
+        navigateMenu.addItem(menuItem("Find Previous", action: #selector(findPrevious(_:)), key: "g", modifiers: [.command, .shift], target: self))
         let navigateMenuItem = NSMenuItem(title: "Navigate", action: nil, keyEquivalent: "")
         navigateMenuItem.submenu = navigateMenu
         mainMenu.addItem(navigateMenuItem)
@@ -180,6 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func nextPage(_ sender: Any?) { post(.folioNextPage) }
     @objc private func goToPage(_ sender: Any?) { post(.folioGoToPage) }
     @objc private func find(_ sender: Any?) { post(.folioToggleSearch) }
+    @objc private func findNext(_ sender: Any?) { post(.folioNextSearchResult) }
+    @objc private func findPrevious(_ sender: Any?) { post(.folioPreviousSearchResult) }
     @objc private func recognizeText(_ sender: Any?) { post(.folioRecognizeText) }
 
     @objc private func openHelp(_ sender: Any?) {

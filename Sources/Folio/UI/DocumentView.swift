@@ -62,6 +62,12 @@ struct DocumentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .folioGoToPage)) { _ in
             state.promptForPage()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .folioNextSearchResult)) { _ in
+            state.selectNextSearchResult()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .folioPreviousSearchResult)) { _ in
+            state.selectPreviousSearchResult()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .folioPrint)) { _ in
             guard document.windowControllers.first?.window?.isKeyWindow == true else { return }
             printDocument()

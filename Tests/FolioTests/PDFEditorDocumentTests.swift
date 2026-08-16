@@ -88,13 +88,21 @@ final class PDFEditorDocumentTests: XCTestCase {
         let state = DocumentViewState(document: document)
         state.searchQuery = "section"
         state.searchQueryChanged()
+        try await Task.sleep(for: .milliseconds(250))
+        state.searchQuery = "res judicata"
+        state.searchQueryChanged()
 
-        for _ in 0..<40 where state.isSearching {
+        for _ in 0..<60 where state.isSearching {
             try await Task.sleep(for: .milliseconds(50))
         }
 
         XCTAssertFalse(state.isSearching)
         XCTAssertFalse(state.searchResults.isEmpty)
+        XCTAssertTrue(state.searchResults.allSatisfy { ($0.string ?? "").localizedCaseInsensitiveContains("res judicata") })
+        if state.searchResults.count > 6 {
+            state.selectSearchResult(6)
+            XCTAssertEqual(state.searchResultIndex, 6)
+        }
     }
 
     func testFormValueChangeCanBeMarkedDirtyAndReopened() throws {

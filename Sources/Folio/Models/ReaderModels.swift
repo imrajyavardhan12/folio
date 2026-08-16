@@ -139,7 +139,6 @@ final class DocumentViewState: ObservableObject {
     deinit {
         searchTask?.cancel()
         ocrTask?.cancel()
-        NotificationCenter.default.removeObserver(searchCoordinator)
     }
 
     var pageCount: Int { document.pageCount }
@@ -265,9 +264,11 @@ final class DocumentViewState: ObservableObject {
     func searchDidReceivePartialResults(_ matches: [PDFSelection], generation: Int) {
         guard generation == searchGeneration, !matches.isEmpty else { return }
         if searchResults.isEmpty || matches.count.isMultiple(of: 25) {
+            let preservedIndex = searchResults.isEmpty ? nil : min(searchResultIndex, matches.count - 1)
             searchResults = matches
+            searchResultIndex = preservedIndex ?? 0
             pdfViewModel.setSearchHighlights(matches)
-            if searchResults.count == matches.count, let first = matches.first {
+            if preservedIndex == nil, let first = matches.first {
                 pdfViewModel.goToSelection(first)
             }
         }
@@ -275,12 +276,13 @@ final class DocumentViewState: ObservableObject {
 
     func searchDidFinish(_ matches: [PDFSelection], generation: Int) {
         guard generation == searchGeneration else { return }
+        let preservedIndex = searchResults.isEmpty ? nil : min(searchResultIndex, max(matches.count - 1, 0))
         searchResults = matches
-        searchResultIndex = 0
+        searchResultIndex = preservedIndex ?? 0
         isSearching = false
         searchMessage = matches.isEmpty ? "No matches" : nil
         applySearchHighlights()
-        if let first = matches.first {
+        if preservedIndex == nil, let first = matches.first {
             pdfViewModel.goToSelection(first)
         }
     }

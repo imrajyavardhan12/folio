@@ -12,6 +12,8 @@ extension Notification.Name {
     static let folioNextPage = Notification.Name("Folio.NextPage")
     static let folioPreviousPage = Notification.Name("Folio.PreviousPage")
     static let folioGoToPage = Notification.Name("Folio.GoToPage")
+    static let folioNextSearchResult = Notification.Name("Folio.NextSearchResult")
+    static let folioPreviousSearchResult = Notification.Name("Folio.PreviousSearchResult")
     static let folioPrint = Notification.Name("Folio.Print")
     static let folioRecognizeText = Notification.Name("Folio.RecognizeText")
     static let folioDocumentDidOpen = Notification.Name("Folio.DocumentDidOpen")

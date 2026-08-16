@@ -34,15 +34,23 @@ struct SearchResultsView: View {
 
                     if state.hasSearchResults {
                         Divider()
-                        ScrollView {
-                            LazyVStack(spacing: 0) {
-                                ForEach(Array(state.searchResults.prefix(6).enumerated()), id: \.offset) { index, selection in
-                                    SearchResultRow(selection: selection, index: index, state: state)
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(state.searchResults.indices, id: \.self) { index in
+                                        SearchResultRow(selection: state.searchResults[index], index: index, state: state)
+                                            .id(index)
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: 160)
+                            .scrollIndicators(.automatic)
+                            .onChange(of: state.searchResultIndex) { _, index in
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    proxy.scrollTo(index, anchor: .center)
                                 }
                             }
                         }
-                        .frame(maxHeight: 160)
-                        .scrollIndicators(.automatic)
                     }
                 }
                 .background(.regularMaterial)
