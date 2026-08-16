@@ -209,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func undoDocument(_ sender: Any?) {
         guard let controller = activeDocumentWindowController,
               !controller.editorDocument.isOCRInProgress else { return }
-        controller.state.pdfViewModel.flushFormState()
+        controller.editorDocument.flushFormStates()
         controller.editorDocument.undoManager?.undo()
         controller.editorDocument.refreshDocumentChangeCount()
     }
@@ -217,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func redoDocument(_ sender: Any?) {
         guard let controller = activeDocumentWindowController,
               !controller.editorDocument.isOCRInProgress else { return }
-        controller.state.pdfViewModel.flushFormState()
+        controller.editorDocument.flushFormStates()
         controller.editorDocument.undoManager?.redo()
         controller.editorDocument.refreshDocumentChangeCount()
     }

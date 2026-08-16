@@ -297,6 +297,94 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertEqual(after, saved)
     }
 
+    func testInspectorTextEditsUndoAsOneAction() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeFormData(), ofType: "com.adobe.pdf")
+        guard let field = document.formFieldDescriptors().first else {
+            return XCTFail("Missing form field")
+        }
+        document.undoManager?.removeAllActions()
+        document.undoManager?.groupsByEvent = false
+
+        document.updateFormField(field, stringValue: "A")
+        document.updateFormField(field, stringValue: "Alice")
+        document.flushFormStates()
+
+        XCTAssertEqual(document.formFieldValue(for: field), "Alice")
+        document.undoManager?.undo()
+        document.refreshDocumentChangeCount()
+        XCTAssertEqual(document.formFieldValue(for: field), "")
+        XCTAssertFalse(document.undoManager?.canUndo ?? true)
+        XCTAssertFalse(document.isDocumentEdited)
+    }
+
+    func testInstallingDocumentFlushesPendingNativeFormEdit() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeFormData(), ofType: "com.adobe.pdf")
+        guard let widget = document.pdfDocument?.page(at: 0)?.annotations.first else {
+            return XCTFail("Missing form widget")
+        }
+        let pdfViewModel = PDFViewModel()
+        pdfViewModel.connect(pdfView: PDFView(), document: document)
+        document.undoManager?.removeAllActions()
+        widget.widgetStringValue = "Alice"
+
+        guard let replacement = PDFDocument(data: try makeFormData()),
+              let replacementWidget = replacement.page(at: 0)?.annotations.first else {
+            return XCTFail("Could not create replacement form")
+        }
+        replacementWidget.widgetStringValue = "Replacement"
+        document.install(replacement)
+        XCTAssertTrue(document.undoManager?.canUndo ?? false)
+        document.undoManager?.undo()
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.annotations.first?.widgetStringValue, "Replacement")
+        XCTAssertFalse(document.undoManager?.canRedo ?? true)
+    }
+
+    func testFormDescriptorTracksWidgetAcrossPageReorderAndRejectsStaleReplacement() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeFormData(), ofType: "com.adobe.pdf")
+        guard let descriptor = document.formFieldDescriptors().first else {
+            return XCTFail("Missing form field")
+        }
+        let originalID = descriptor.id
+        XCTAssertTrue(document.insertPages(from: try makePDFDocument(pageCount: 1), at: 0))
+
+        document.updateFormField(descriptor, stringValue: "Alice")
+        XCTAssertEqual(document.formFieldDescriptors().first(where: { $0.id == originalID })?.pageIndex, 1)
+        XCTAssertEqual(document.pdfDocument?.page(at: 1)?.annotations.first?.widgetStringValue, "Alice")
+
+        guard let replacement = PDFDocument(data: try makeFormData()) else {
+            return XCTFail("Could not create replacement form")
+        }
+        document.install(replacement)
+        document.updateFormField(descriptor, stringValue: "Should not apply")
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.annotations.first?.widgetStringValue, "")
+    }
+
+    func testAmbiguousFormIdentityFailsSafeAcrossRestore() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeDuplicateFormData(), ofType: "com.adobe.pdf")
+        let fields = document.formFieldDescriptors()
+        XCTAssertEqual(fields.count, 2)
+        document.updateFormField(fields[0], stringValue: "Shared")
+        document.updateFormField(fields[1], stringValue: "Shared")
+        document.flushFormStates()
+
+        document.movePage(from: 0, to: 1)
+        document.undoManager?.undo()
+        document.refreshDocumentChangeCount()
+
+        let restoredFields = document.formFieldDescriptors()
+        XCTAssertEqual(restoredFields.count, 2)
+        let oldIDs = Set(fields.map(\.id))
+        let restoredIDs = Set(restoredFields.map(\.id))
+        XCTAssertTrue(oldIDs.isDisjoint(with: restoredIDs))
+        XCTAssertEqual(restoredFields.map { document.formFieldValue(for: $0) }, ["Shared", "Shared"])
+        document.updateFormField(fields[0], stringValue: "Wrong")
+        XCTAssertEqual(restoredFields.map { document.formFieldValue(for: $0) }, ["Shared", "Shared"])
+    }
+
     func testFormFieldInspectorDescriptorsAndUpdatesWidgets() throws {
         let document = PDFEditorDocument()
         try document.read(from: makeRichFormData(), ofType: "com.adobe.pdf")
@@ -424,6 +512,22 @@ final class PDFEditorDocumentTests: XCTestCase {
         widget.font = NSFont.systemFont(ofSize: 18)
         page.addAnnotation(widget)
         pdf.insert(page, at: 0)
+        guard let data = pdf.dataRepresentation() else { throw FolioError.noPDFData }
+        return data
+    }
+
+    private func makeDuplicateFormData() throws -> Data {
+        let pdf = PDFDocument()
+        for _ in 0..<2 {
+            let page = PDFPage()
+            let widget = PDFAnnotation(bounds: CGRect(x: 80, y: 600, width: 300, height: 40), forType: .widget, withProperties: nil)
+            widget.widgetFieldType = .text
+            widget.fieldName = "same"
+            widget.widgetStringValue = ""
+            widget.removeValue(forAnnotationKey: .name)
+            page.addAnnotation(widget)
+            pdf.insert(page, at: pdf.pageCount)
+        }
         guard let data = pdf.dataRepresentation() else { throw FolioError.noPDFData }
         return data
     }

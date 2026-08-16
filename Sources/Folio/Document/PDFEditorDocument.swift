@@ -20,6 +20,13 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     private var passwordPromptInProgress = false
     private var forceDirtyAfterFormUndo = false
     private var lastRecordedFormSnapshot: [FormValueSnapshot]?
+    private var inspectorUndoGroupingOpen = false
+    private var inspectorUndoGroupingFieldID: String?
+    private var inspectorUndoEndWorkItem: DispatchWorkItem?
+    private var formDescriptorGeneration = UUID().uuidString
+    private var nextFormDescriptorID = 0
+    private var formDescriptorIDs: [ObjectIdentifier: String] = [:]
+    private var formDescriptorTargets: [String: PDFAnnotation] = [:]
 
     override init() {
         super.init()
@@ -130,6 +137,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
 
     func flushFormStates() {
         let flush = {
+            self.flushInspectorUndoGrouping()
             self.flushPendingFormEdits()
             for controller in self.windowControllers {
                 (controller as? PDFWindowController)?.state.pdfViewModel.flushFormState()
@@ -268,6 +276,8 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     }
 
     struct FormValueSnapshot: Equatable {
+        let documentGeneration: String
+        let descriptorID: String
         let pageIndex: Int
         let annotationIndex: Int
         let widgetStringValue: String?
@@ -287,7 +297,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
                 let stateLabel = annotation.buttonWidgetStateString.trimmingCharacters(in: .whitespacesAndNewlines)
                 let label = kind == .radio && !stateLabel.isEmpty ? "\(baseLabel): \(stateLabel)" : baseLabel
                 return FormFieldDescriptor(
-                    id: "\(pageIndex)-\(annotationIndex)",
+                    id: formDescriptorID(for: annotation),
                     pageIndex: pageIndex,
                     annotationIndex: annotationIndex,
                     label: label,
@@ -314,6 +324,9 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
               (isOn == nil || descriptor.kind == .checkbox || descriptor.kind == .radio),
               let annotation = formAnnotation(for: descriptor),
               formFieldKind(for: annotation) == descriptor.kind else { return }
+        if descriptor.kind != .text {
+            flushInspectorUndoGrouping()
+        }
         let before = formValueSnapshot()
         if let stringValue {
             annotation.widgetStringValue = stringValue
@@ -339,7 +352,14 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
                 annotation.widgetStringValue = annotation.buttonWidgetStateString
             }
         }
+        guard formValueSnapshot() != before else { return }
+        if descriptor.kind == .text {
+            beginInspectorUndoGrouping(for: descriptor.id)
+        }
         recordFormEdit(before: before)
+        if descriptor.kind == .text {
+            scheduleInspectorUndoGroupingEnd()
+        }
     }
 
     private func formFieldKind(for annotation: PDFAnnotation) -> FormFieldKind {
@@ -353,11 +373,89 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         }
     }
 
+    private func formDescriptorID(for annotation: PDFAnnotation) -> String {
+        let objectID = ObjectIdentifier(annotation)
+        if let existing = formDescriptorIDs[objectID] {
+            return existing
+        }
+        let id = makeFormDescriptorID()
+        formDescriptorIDs[objectID] = id
+        formDescriptorTargets[id] = annotation
+        return id
+    }
+
+    private func makeFormDescriptorID() -> String {
+        let id = "\(formDescriptorGeneration)-\(nextFormDescriptorID)"
+        nextFormDescriptorID += 1
+        return id
+    }
+
+    private func formAnnotationIdentityKey(_ annotation: PDFAnnotation) -> String {
+        if let name = annotation.value(forAnnotationKey: .name) as? String,
+           !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "name:\(name)"
+        }
+        let bounds = [
+            annotation.bounds.origin.x,
+            annotation.bounds.origin.y,
+            annotation.bounds.width,
+            annotation.bounds.height
+        ].map { String(format: "%.4f", $0) }.joined(separator: ",")
+        return [
+            annotation.fieldName ?? "",
+            String(describing: annotation.widgetFieldType.rawValue),
+            String(annotation.widgetControlType.rawValue),
+            bounds,
+            annotation.buttonWidgetStateString,
+            (annotation.choices ?? []).joined(separator: "\u{1F}")
+        ].joined(separator: "\u{1E}")
+    }
+
+    private func rebindFormDescriptorIDs(from previousTargets: [String: PDFAnnotation]) {
+        guard let pdf = pdfDocument else { return }
+        var idsByKey: [String: [String]] = [:]
+        for id in previousTargets.keys.sorted() {
+            guard let annotation = previousTargets[id] else { continue }
+            idsByKey[formAnnotationIdentityKey(annotation), default: []].append(id)
+        }
+
+        let currentAnnotations = (0..<pdf.pageCount).flatMap { pageIndex in
+            pdf.page(at: pageIndex)?.annotations.filter { $0.type == "Widget" } ?? []
+        }
+        var currentCounts: [String: Int] = [:]
+        for annotation in currentAnnotations {
+            currentCounts[formAnnotationIdentityKey(annotation), default: 0] += 1
+        }
+
+        for annotation in currentAnnotations {
+            let key = formAnnotationIdentityKey(annotation)
+            let id: String
+            if currentCounts[key] == 1, idsByKey[key]?.count == 1 {
+                id = idsByKey[key]!.removeFirst()
+            } else {
+                // Ambiguous fallback identities are deliberately not rebound. A wrong
+                // widget target is worse than requiring SwiftUI to rebuild the row.
+                id = makeFormDescriptorID()
+            }
+            formDescriptorIDs[ObjectIdentifier(annotation)] = id
+            formDescriptorTargets[id] = annotation
+        }
+    }
+
     private func formAnnotation(for descriptor: FormFieldDescriptor) -> PDFAnnotation? {
-        guard let page = pdfDocument?.page(at: descriptor.pageIndex),
-              page.annotations.indices.contains(descriptor.annotationIndex) else { return nil }
-        let annotation = page.annotations[descriptor.annotationIndex]
-        return annotation.type == "Widget" ? annotation : nil
+        formAnnotation(withID: descriptor.id)
+    }
+
+    private func formAnnotation(withID id: String) -> PDFAnnotation? {
+        guard let target = formDescriptorTargets[id],
+              let pdf = pdfDocument else { return nil }
+        for pageIndex in 0..<pdf.pageCount {
+            guard let page = pdf.page(at: pageIndex) else { continue }
+            if page.annotations.contains(where: { $0 === target }) {
+                return target
+            }
+        }
+        return nil
     }
 
     func formValueSnapshot() -> [FormValueSnapshot] {
@@ -367,6 +465,8 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
             return page.annotations.enumerated().compactMap { annotationIndex, annotation in
                 guard annotation.type == "Widget" else { return nil }
                 return FormValueSnapshot(
+                    documentGeneration: formDescriptorGeneration,
+                    descriptorID: formDescriptorID(for: annotation),
                     pageIndex: pageIndex,
                     annotationIndex: annotationIndex,
                     widgetStringValue: annotation.widgetStringValue,
@@ -409,7 +509,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
 
     private func registerFormUndo(before: [FormValueSnapshot], after: [FormValueSnapshot], preserveDirty: Bool) {
         undoManager?.registerUndo(withTarget: self) { target in
-            target.applyFormSnapshot(before, preserveDirty: preserveDirty)
+            guard target.applyFormSnapshot(before, preserveDirty: preserveDirty) else { return }
             target.registerFormRedo(before: before, after: after, preserveDirty: preserveDirty)
         }
         undoManager?.setActionName("Form Edit")
@@ -417,19 +517,20 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
 
     private func registerFormRedo(before: [FormValueSnapshot], after: [FormValueSnapshot], preserveDirty: Bool) {
         undoManager?.registerUndo(withTarget: self) { target in
-            target.applyFormSnapshot(after, preserveDirty: preserveDirty)
+            guard target.applyFormSnapshot(after, preserveDirty: preserveDirty) else { return }
             target.registerFormUndo(before: before, after: after, preserveDirty: preserveDirty)
         }
         undoManager?.setActionName("Form Edit")
     }
 
-    private func applyFormSnapshot(_ snapshot: [FormValueSnapshot], preserveDirty: Bool) {
-        guard let pdf = pdfDocument else { return }
+    @discardableResult
+    private func applyFormSnapshot(_ snapshot: [FormValueSnapshot], preserveDirty: Bool) -> Bool {
+        guard snapshot.allSatisfy({
+            $0.documentGeneration == formDescriptorGeneration &&
+            formAnnotation(withID: $0.descriptorID) != nil
+        }) else { return false }
         for value in snapshot {
-            guard let page = pdf.page(at: value.pageIndex),
-                  page.annotations.indices.contains(value.annotationIndex) else { continue }
-            let annotation = page.annotations[value.annotationIndex]
-            guard annotation.type == "Widget" else { continue }
+            guard let annotation = formAnnotation(withID: value.descriptorID) else { return false }
             annotation.widgetStringValue = value.widgetStringValue
             annotation.buttonWidgetState = PDFWidgetCellState(rawValue: value.buttonWidgetState) ?? .init(rawValue: 0)!
             annotation.buttonWidgetStateString = value.buttonWidgetStateString
@@ -439,6 +540,35 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         forceDirtyAfterFormUndo = preserveDirty
         synchronizeDocumentChangeCount()
         NotificationCenter.default.post(name: .folioDocumentContentDidChange, object: self)
+        return true
+    }
+
+    private func beginInspectorUndoGrouping(for fieldID: String) {
+        if inspectorUndoGroupingOpen, inspectorUndoGroupingFieldID != fieldID {
+            flushInspectorUndoGrouping()
+        }
+        guard !inspectorUndoGroupingOpen, let undoManager else { return }
+        undoManager.beginUndoGrouping()
+        inspectorUndoGroupingOpen = true
+        inspectorUndoGroupingFieldID = fieldID
+    }
+
+    private func scheduleInspectorUndoGroupingEnd() {
+        inspectorUndoEndWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.flushInspectorUndoGrouping()
+        }
+        inspectorUndoEndWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(650), execute: workItem)
+    }
+
+    private func flushInspectorUndoGrouping() {
+        inspectorUndoEndWorkItem?.cancel()
+        inspectorUndoEndWorkItem = nil
+        guard inspectorUndoGroupingOpen else { return }
+        undoManager?.endUndoGrouping()
+        inspectorUndoGroupingOpen = false
+        inspectorUndoGroupingFieldID = nil
     }
 
     func markFormEdited() {
@@ -486,9 +616,20 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         return !pdf.isEncrypted || pdf.allowsCopying
     }
 
-    func install(_ document: PDFDocument) {
+    func install(_ document: PDFDocument, preservingFormIdentity: Bool = false) {
+        flushFormStates()
+        let previousTargets = preservingFormIdentity ? formDescriptorTargets : [:]
+        if !preservingFormIdentity {
+            formDescriptorGeneration = UUID().uuidString
+            nextFormDescriptorID = 0
+        }
+        formDescriptorIDs.removeAll(keepingCapacity: false)
+        formDescriptorTargets.removeAll(keepingCapacity: false)
         pdfDocument = document
         pageCount = document.pageCount
+        if preservingFormIdentity {
+            rebindFormDescriptorIDs(from: previousTargets)
+        }
         revision &+= 1
         forceDirtyAfterFormUndo = false
         lastRecordedFormSnapshot = formValueSnapshot()
@@ -601,7 +742,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         undoManager?.registerUndo(withTarget: self) { target in
             target.restore(snapshot: current, actionName: actionName, changeType: inverseChangeType)
         }
-        install(restored)
+        install(restored, preservingFormIdentity: true)
         forceDirtyAfterFormUndo = false
         synchronizeDocumentChangeCount()
         undoManager?.setActionName(actionName)
