@@ -34,6 +34,7 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
     private let searchGroup: NSStackView
     private var searchItem: NSToolbarItem?
     private var stateSubscription: AnyCancellable?
+    private var documentSubscription: AnyCancellable?
     private var isShowingSearchField = false
     private var lastSearchFocusRequest = 0
 
@@ -76,6 +77,11 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
         configureControls()
         buildMenus()
         stateSubscription = state.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.refreshControls()
+            }
+        }
+        documentSubscription = document.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async {
                 self?.refreshControls()
             }
@@ -307,7 +313,7 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
         for item in annotationMenu.items where item.action != nil { item.isEnabled = document.canAnnotate }
         moreMenu.items.first(where: { $0.title == "Insert Pages from PDF…" })?.isEnabled = document.canEditPages
         if let recognize = moreMenu.items.first(where: { $0.title == "Recognize Text in Document…" }) {
-            recognize.isEnabled = document.pdfDocument?.isLocked == false && !state.isRecognizingText
+            recognize.isEnabled = document.pdfDocument?.isLocked == false && !document.isOCRInProgress
         }
         let pageEditEnabled = document.canEditPages && !state.selectedPages.isEmpty
         for title in ["Rotate Clockwise", "Rotate Counterclockwise", "Duplicate Pages"] {
@@ -410,6 +416,11 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
     @objc private func duplicatePages(_ sender: Any?) { state.duplicateSelectedPages() }
     @objc private func extractPages(_ sender: Any?) { state.extractSelectedPages() }
     @objc private func saveCopy(_ sender: Any?) { state.saveCopy() }
-    @objc private func printDocument(_ sender: Any?) { NotificationCenter.default.post(name: .folioPrint, object: state.document) }
+    @objc private func printDocument(_ sender: Any?) {
+        NotificationCenter.default.post(
+            name: .folioPrint,
+            object: state.pdfViewModel.pdfView?.window ?? state.document.activeWindow
+        )
+    }
     @objc private func deletePages(_ sender: Any?) { state.deleteSelectedPages() }
 }

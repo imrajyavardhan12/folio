@@ -5,6 +5,7 @@ import SwiftUI
 struct DocumentView: View {
     @ObservedObject var document: PDFEditorDocument
     @ObservedObject var state: DocumentViewState
+    @State private var hostWindow: NSWindow?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,68 +37,123 @@ struct DocumentView: View {
             }
         }
         .background(Color.folioCanvas)
-        .onReceive(NotificationCenter.default.publisher(for: .folioToggleSearch)) { _ in
+        .background(WindowAccessor { window in
+            if hostWindow !== window {
+                hostWindow = window
+            }
+        })
+        .onReceive(NotificationCenter.default.publisher(for: .folioToggleSearch)) { notification in
+            guard isTargeted(notification) else { return }
             state.focusSearch()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioToggleSidebar)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioToggleSidebar)) { notification in
+            guard isTargeted(notification) else { return }
             state.isSidebarVisible.toggle()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioFitWidth)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioFitWidth)) { notification in
+            guard isTargeted(notification) else { return }
             state.setZoom(.fitWidth)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioFitPage)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioFitPage)) { notification in
+            guard isTargeted(notification) else { return }
             state.setZoom(.fitPage)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioActualSize)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioActualSize)) { notification in
+            guard isTargeted(notification) else { return }
             state.setZoom(.actualSize)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioZoomIn)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioZoomIn)) { notification in
+            guard isTargeted(notification) else { return }
             state.zoomIn()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioZoomOut)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioZoomOut)) { notification in
+            guard isTargeted(notification) else { return }
             state.zoomOut()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioNextPage)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioNextPage)) { notification in
+            guard isTargeted(notification) else { return }
             state.goToNextPage()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioPreviousPage)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioPreviousPage)) { notification in
+            guard isTargeted(notification) else { return }
             state.goToPreviousPage()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioGoToPage)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioGoToPage)) { notification in
+            guard isTargeted(notification) else { return }
             state.promptForPage()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioNextSearchResult)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioNextSearchResult)) { notification in
+            guard isTargeted(notification) else { return }
             state.selectNextSearchResult()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioPreviousSearchResult)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioPreviousSearchResult)) { notification in
+            guard isTargeted(notification) else { return }
             state.selectPreviousSearchResult()
         }
         .onReceive(NotificationCenter.default.publisher(for: .folioDocumentContentDidChange, object: document)) { _ in
             state.clearSearch()
+            state.normalizeSelection()
             state.pdfViewModel.resetFormMonitoring()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioPrint, object: document)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .folioPrint)) { notification in
+            guard isTargeted(notification) else { return }
             printDocument()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .folioRecognizeText)) { _ in
-            guard document.windowControllers.first?.window?.isKeyWindow == true else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .folioRecognizeText)) { notification in
+            guard isTargeted(notification) else { return }
             state.recognizeText()
         }
         .frame(minWidth: 760, minHeight: 480)
     }
 
+    private func isTargeted(_ notification: Notification) -> Bool {
+        guard let hostWindow,
+              let targetWindow = notification.object as? NSWindow else { return false }
+        return targetWindow === hostWindow
+    }
+
     private func unlockDocument() {
-        guard let window = document.windowControllers.first?.window else { return }
+        guard let window = hostWindow else { return }
         PDFWindowController.promptForPassword(document: document, in: window)
     }
 
     private func printDocument() {
         guard let pdf = document.pdfDocument,
-              let window = document.windowControllers.first(where: { $0.window?.isKeyWindow == true })?.window,
+              let window = hostWindow,
+              window.isKeyWindow,
               document.canPrint else { return }
         let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
         let operation = pdf.printOperation(for: printInfo, scalingMode: .pageScaleToFit, autoRotate: true)
         operation?.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+}
+
+private struct WindowAccessor: NSViewRepresentable {
+    let onResolve: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = WindowAccessorView()
+        view.onWindowChange = onResolve
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let view = nsView as? WindowAccessorView else { return }
+        view.onWindowChange = onResolve
+        DispatchQueue.main.async {
+            onResolve(view.window)
+        }
+    }
+}
+
+private final class WindowAccessorView: NSView {
+    var onWindowChange: ((NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        DispatchQueue.main.async { [weak self] in
+            self?.onWindowChange?(self?.window)
+        }
     }
 }
 

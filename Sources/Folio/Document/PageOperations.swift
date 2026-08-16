@@ -5,6 +5,7 @@ import PDFKit
 extension DocumentViewState {
     func extractSelectedPages() {
         guard document.canExtractPages else { return }
+        let originWindow = pdfViewModel.pdfView?.window ?? document.activeWindow
         do {
             let extracted = try document.makeExtractedDocument(from: selectedPages)
             let panel = NSSavePanel()
@@ -12,17 +13,17 @@ extension DocumentViewState {
             panel.nameFieldStringValue = suggestedExtractionName
             panel.allowedContentTypes = [.pdf]
             panel.canCreateDirectories = true
-            panel.begin { [weak self] response in
-                guard let self, response == .OK, let url = panel.url else { return }
+            panel.begin { [originWindow] response in
+                guard response == .OK, let url = panel.url else { return }
                 do {
                     guard let data = extracted.dataRepresentation() else { throw FolioError.noPDFData }
                     try data.write(to: url, options: [.atomic])
                 } catch {
-                    presentError(error, informativeText: "The extracted PDF was not written.", in: self.document.windowControllers.first?.window)
+                    presentError(error, informativeText: "The extracted PDF was not written.", in: originWindow)
                 }
             }
         } catch {
-            presentError(error, in: document.windowControllers.first?.window)
+            presentError(error, in: originWindow)
         }
     }
 
@@ -47,17 +48,18 @@ extension DocumentViewState {
     }
 
     func saveCopy() {
+        let originWindow = pdfViewModel.pdfView?.window ?? document.activeWindow
         let panel = NSSavePanel()
         panel.title = "Save a Copy"
         panel.nameFieldStringValue = document.displayName.isEmpty ? "Document.pdf" : document.displayName
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
-        panel.begin { [weak self] response in
+        panel.begin { [weak self, originWindow] response in
             guard let self, response == .OK, let url = panel.url else { return }
             do {
                 try self.document.writeCopy(to: url)
             } catch {
-                presentError(error, informativeText: "The copy was not written.", in: self.document.windowControllers.first?.window)
+                presentError(error, informativeText: "The copy was not written.", in: originWindow)
             }
         }
     }

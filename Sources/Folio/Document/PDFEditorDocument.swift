@@ -13,8 +13,10 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     @Published private(set) var pageCount = 0
     @Published private(set) var revision = 0
     @Published private(set) var loadingError: Error?
+    @Published private(set) var isOCRInProgress = false
     let documentIdentity = UUID().uuidString
     private var savedContentFingerprint: Int?
+    private var passwordPromptInProgress = false
     private var forceDirtyAfterFormUndo = false
     private var lastRecordedFormSnapshot: [FormValueSnapshot]?
 
@@ -125,6 +127,30 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         savedContentFingerprint = contentFingerprint()
         forceDirtyAfterFormUndo = false
         updateChangeCount(.changeCleared)
+    }
+
+    var activeWindow: NSWindow? {
+        windowControllers.compactMap(\.window).first(where: { $0.isKeyWindow })
+    }
+
+    func beginPasswordPrompt() -> Bool {
+        guard !passwordPromptInProgress else { return false }
+        passwordPromptInProgress = true
+        return true
+    }
+
+    func endPasswordPrompt() {
+        passwordPromptInProgress = false
+    }
+
+    func beginOCR() -> Bool {
+        guard !isOCRInProgress else { return false }
+        isOCRInProgress = true
+        return true
+    }
+
+    func endOCR() {
+        isOCRInProgress = false
     }
 
     override func makeWindowControllers() {
@@ -238,6 +264,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         let preserveDirty = isDocumentEdited
         registerFormUndo(before: authoritativeBefore, after: after, preserveDirty: preserveDirty)
         markFormEdited()
+        NotificationCenter.default.post(name: .folioDocumentContentDidChange, object: self)
     }
 
     private func registerFormUndo(before: [FormValueSnapshot], after: [FormValueSnapshot], preserveDirty: Bool) {

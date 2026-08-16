@@ -90,7 +90,8 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
     }
 
     static func promptForPassword(document: PDFEditorDocument, in window: NSWindow) {
-        guard let pdf = document.pdfDocument, pdf.isLocked else { return }
+        guard let pdf = document.pdfDocument, pdf.isLocked,
+              document.beginPasswordPrompt() else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Password Required"
@@ -103,8 +104,12 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
         field.frame.size = NSSize(width: 280, height: 24)
         alert.accessoryView = field
         alert.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
+            guard response == .alertFirstButtonReturn else {
+                document.endPasswordPrompt()
+                return
+            }
             if pdf.unlock(withPassword: field.stringValue) {
+                document.endPasswordPrompt()
                 document.install(pdf)
                 document.markCurrentContentAsLoaded()
             } else {
@@ -115,6 +120,7 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
                 failure.addButton(withTitle: "Try Again")
                 failure.addButton(withTitle: "Cancel")
                 failure.beginSheetModal(for: window) { retry in
+                    document.endPasswordPrompt()
                     if retry == .alertFirstButtonReturn {
                         Self.promptForPassword(document: document, in: window)
                     }

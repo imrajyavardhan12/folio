@@ -255,7 +255,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
 
     private func addSignature(to document: PDFEditorDocument, pdfView: PDFView) {
         guard let page = pdfView.currentPage,
-              let window = document.windowControllers.first?.window else { return }
+              let window = pdfView.window else { return }
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 470, height: 300),
             styleMask: [.titled, .closable],
@@ -279,6 +279,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
     }
 
     private func insertSignature(_ drawing: SignatureDrawing, on page: PDFPage, in document: PDFEditorDocument, pdfView: PDFView) {
+        guard let pdf = document.pdfDocument, pdf.index(for: page) != NSNotFound else { return }
         let pageBounds = page.bounds(for: .cropBox)
         let box = CGRect(
             x: pageBounds.minX + 40,

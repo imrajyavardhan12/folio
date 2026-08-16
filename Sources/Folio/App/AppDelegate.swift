@@ -179,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func printDocument(_ sender: Any?) {
         guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController,
               controller.editorDocument.canPrint else { return }
-        post(.folioPrint, object: controller.editorDocument)
+        post(.folioPrint, object: controller.window)
     }
 
     @objc private func undoDocument(_ sender: Any?) {
@@ -220,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else {
             switch menuItem.action {
-            case #selector(printDocument(_:)), #selector(undoDocument(_:)), #selector(redoDocument(_:)):
+            case #selector(printDocument(_:)), #selector(undoDocument(_:)), #selector(redoDocument(_:)), #selector(recognizeText(_:)):
                 return false
             default:
                 return true
@@ -233,13 +233,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return controller.editorDocument.undoManager?.canUndo == true
         case #selector(redoDocument(_:)):
             return controller.editorDocument.undoManager?.canRedo == true
+        case #selector(recognizeText(_:)):
+            return controller.editorDocument.pdfDocument?.isLocked == false && !controller.editorDocument.isOCRInProgress
         default:
             return true
         }
     }
 
     private func post(_ name: Notification.Name, object: Any? = nil) {
-        NotificationCenter.default.post(name: name, object: object)
+        let target: Any? = object ?? NSApp.keyWindow
+        NotificationCenter.default.post(name: name, object: target)
     }
 
     private func open(urls: [URL]) {

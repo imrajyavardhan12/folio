@@ -55,7 +55,7 @@ func presentError(_ error: Error, informativeText: String? = nil, in window: NSW
     alert.alertStyle = .warning
     alert.messageText = (error as? LocalizedError)?.errorDescription ?? "Something went wrong."
     alert.informativeText = informativeText ?? error.localizedDescription
-    if let window {
+    if let window, window.isVisible {
         alert.beginSheetModal(for: window)
     } else {
         alert.runModal()

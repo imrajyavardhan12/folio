@@ -348,21 +348,28 @@ final class DocumentViewState: ObservableObject {
     }
 
     func recognizeText() {
-        guard !isRecognizingText, document.pdfDocument != nil else { return }
+        guard !isRecognizingText,
+              document.pdfDocument != nil,
+              document.beginOCR() else { return }
         clearSearch()
         isRecognizingText = true
-        ocrTask = Task { @MainActor [weak self] in
+        let editorDocument = document
+        let presentationWindow = pdfViewModel.pdfView?.window ?? editorDocument.activeWindow
+        ocrTask = Task { @MainActor [weak self, editorDocument] in
+            defer {
+                editorDocument.endOCR()
+            }
             guard let self else { return }
             do {
-                let recognizedData = try await self.document.recognizedTextData()
+                let recognizedData = try await editorDocument.recognizedTextData()
                 try Task.checkCancellation()
-                try self.document.replace(with: recognizedData, actionName: "Recognize Text")
+                try editorDocument.replace(with: recognizedData, actionName: "Recognize Text")
                 self.isRecognizingText = false
             } catch is CancellationError {
                 self.isRecognizingText = false
             } catch {
                 self.isRecognizingText = false
-                presentError(error, informativeText: "Folio kept the current document unchanged.", in: self.document.windowControllers.first?.window)
+                presentError(error, informativeText: "Folio kept the current document unchanged.", in: presentationWindow)
             }
         }
     }
