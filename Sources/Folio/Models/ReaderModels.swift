@@ -117,6 +117,7 @@ final class DocumentViewState: ObservableObject {
     @Published var selectedPages: Set<Int> = [0]
     @Published var isSearchVisible = false
     @Published var searchQuery = ""
+    @Published private(set) var searchFocusRequest = 0
     @Published private(set) var searchResults: [PDFSelection] = []
     @Published private(set) var searchResultIndex = 0
     @Published private(set) var isSearching = false
@@ -226,6 +227,7 @@ final class DocumentViewState: ObservableObject {
     }
 
     func focusSearch() {
+        searchFocusRequest &+= 1
         isSearchVisible = true
     }
 

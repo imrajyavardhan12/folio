@@ -7,7 +7,7 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
     let state: DocumentViewState
 
     private static let toolbarIdentifier = NSToolbar.Identifier("Folio.DocumentToolbar")
-    private static let controlsIdentifier = NSToolbarItem.Identifier("Folio.DocumentControls")
+    private var toolbarController: NativeDocumentToolbarController!
 
     init(document: PDFEditorDocument) {
         self.editorDocument = document
@@ -28,6 +28,7 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
         window.tabbingIdentifier = "com.rvs.folio.document"
         super.init(window: window)
 
+        toolbarController = NativeDocumentToolbarController(document: document, state: state)
         window.delegate = self
         let content = DocumentView(document: document, state: state)
         window.contentView = NSHostingView(rootView: content)
@@ -60,22 +61,28 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.controlsIdentifier, .flexibleSpace]
+        [
+            NativeDocumentToolbarController.navigationIdentifier,
+            NativeDocumentToolbarController.zoomIdentifier,
+            NativeDocumentToolbarController.searchIdentifier,
+            NativeDocumentToolbarController.annotationIdentifier,
+            NativeDocumentToolbarController.moreIdentifier,
+            .flexibleSpace
+        ]
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.controlsIdentifier, .flexibleSpace]
+        [
+            NativeDocumentToolbarController.navigationIdentifier,
+            NativeDocumentToolbarController.zoomIdentifier,
+            NativeDocumentToolbarController.searchIdentifier,
+            NativeDocumentToolbarController.annotationIdentifier,
+            NativeDocumentToolbarController.moreIdentifier
+        ]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        guard itemIdentifier == Self.controlsIdentifier else { return nil }
-        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-        let toolbarView = NativeDocumentToolbarView(document: editorDocument, state: state)
-        toolbarView.frame = NSRect(x: 0, y: 0, width: 720, height: 30)
-        item.view = toolbarView
-        item.label = "Document Controls"
-        item.paletteLabel = "Document Controls"
-        return item
+        toolbarController.makeToolbarItem(for: itemIdentifier)
     }
 
     func windowWillClose(_ notification: Notification) {

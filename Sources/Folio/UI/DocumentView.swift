@@ -8,9 +8,7 @@ struct DocumentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if state.isSearchVisible {
-                SearchBar(state: state)
-            }
+            SearchResultsView(state: state)
 
             HStack(spacing: 0) {
                 if state.isSidebarVisible {

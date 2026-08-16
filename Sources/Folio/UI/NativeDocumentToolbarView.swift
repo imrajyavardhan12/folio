@@ -3,7 +3,13 @@ import Combine
 import PDFKit
 
 @MainActor
-final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
+final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
+    static let navigationIdentifier = NSToolbarItem.Identifier("Folio.NavigationControls")
+    static let zoomIdentifier = NSToolbarItem.Identifier("Folio.ZoomControls")
+    static let searchIdentifier = NSToolbarItem.Identifier("Folio.SearchControl")
+    static let annotationIdentifier = NSToolbarItem.Identifier("Folio.AnnotationControls")
+    static let moreIdentifier = NSToolbarItem.Identifier("Folio.MoreControls")
+
     private let document: PDFEditorDocument
     private let state: DocumentViewState
 
@@ -16,14 +22,20 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
     private let zoomMenuButton: NSPopUpButton
     private let searchButton: NSButton
     private let searchField: NSSearchField
+    private let clearSearchButton: NSButton
     private let annotationMenuButton: NSPopUpButton
     private let moreMenuButton: NSPopUpButton
-    private let navigationMenu = NSMenu(title: "Sidebar and Reading Mode")
+
+    private let navigationMenu = NSMenu(title: "Pages")
     private let zoomMenu = NSMenu(title: "Zoom")
     private let annotationMenu = NSMenu(title: "Annotate")
     private let moreMenu = NSMenu(title: "More Actions")
+    private let navigationGroup: NSStackView
+    private let searchGroup: NSStackView
+    private var searchItem: NSToolbarItem?
     private var stateSubscription: AnyCancellable?
     private var isShowingSearchField = false
+    private var lastSearchFocusRequest = 0
 
     init(document: PDFEditorDocument, state: DocumentViewState) {
         self.document = document
@@ -37,15 +49,32 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         zoomMenuButton = Self.menuButton("magnifyingglass", label: "Zoom")
         searchButton = Self.iconButton("text.magnifyingglass", label: "Search document")
         searchField = NSSearchField()
+        clearSearchButton = Self.iconButton("xmark.circle", label: "Clear search")
         annotationMenuButton = Self.menuButton("highlighter", label: "Annotate document")
         moreMenuButton = Self.menuButton("ellipsis.circle", label: "More document actions")
-        super.init(frame: .zero)
 
-        setAccessibilityElement(false)
-        translatesAutoresizingMaskIntoConstraints = false
-        buildMenus()
+        let pageGroup = NSStackView(views: [previousPageButton, pageField, pageCountLabel, nextPageButton])
+        pageGroup.orientation = .horizontal
+        pageGroup.alignment = .centerY
+        pageGroup.spacing = 3
+        pageGroup.translatesAutoresizingMaskIntoConstraints = false
+
+        navigationGroup = NSStackView(views: [sidebarButton, navigationMenuButton, Self.separator(), pageGroup])
+        navigationGroup.orientation = .horizontal
+        navigationGroup.alignment = .centerY
+        navigationGroup.spacing = 5
+        navigationGroup.translatesAutoresizingMaskIntoConstraints = false
+
+        searchGroup = NSStackView(views: [searchButton, searchField, clearSearchButton])
+        searchGroup.orientation = .horizontal
+        searchGroup.alignment = .centerY
+        searchGroup.spacing = 4
+        searchGroup.translatesAutoresizingMaskIntoConstraints = false
+
+        super.init()
+
         configureControls()
-        buildLayout()
+        buildMenus()
         stateSubscription = state.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async {
                 self?.refreshControls()
@@ -54,12 +83,39 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         refreshControls()
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("Toolbar is created programmatically")
+    func makeToolbarItem(for identifier: NSToolbarItem.Identifier) -> NSToolbarItem? {
+        let item: NSToolbarItem
+        switch identifier {
+        case Self.navigationIdentifier:
+            item = toolbarItem(identifier, label: "Navigation", view: navigationGroup, priority: .user)
+        case Self.zoomIdentifier:
+            item = toolbarItem(identifier, label: "Zoom", view: zoomMenuButton, priority: .high)
+        case Self.searchIdentifier:
+            item = toolbarItem(identifier, label: "Find", view: searchGroup, priority: .user)
+            searchItem = item
+        case Self.annotationIdentifier:
+            item = toolbarItem(identifier, label: "Markup", view: annotationMenuButton, priority: .low)
+        case Self.moreIdentifier:
+            item = toolbarItem(identifier, label: "More Actions", view: moreMenuButton, priority: .low)
+        default:
+            return nil
+        }
+        updateSearchItemSizing()
+        return item
     }
 
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: 650, height: 30)
+    private func toolbarItem(
+        _ identifier: NSToolbarItem.Identifier,
+        label: String,
+        view: NSView,
+        priority: NSToolbarItem.VisibilityPriority
+    ) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.paletteLabel = label
+        item.view = view
+        item.visibilityPriority = priority
+        return item
     }
 
     private static func iconButton(_ symbolName: String, label: String) -> NSButton {
@@ -98,6 +154,9 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         nextPageButton.action = #selector(nextPage(_:))
         searchButton.target = self
         searchButton.action = #selector(find(_:))
+        clearSearchButton.target = self
+        clearSearchButton.action = #selector(clearOrCloseSearch(_:))
+
         searchField.placeholderString = "Search in document"
         searchField.sendsSearchStringImmediately = true
         searchField.setAccessibilityLabel("Search document")
@@ -108,6 +167,8 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         searchField.widthAnchor.constraint(equalToConstant: 180).isActive = true
         searchField.heightAnchor.constraint(equalToConstant: 22).isActive = true
         searchField.isHidden = true
+        clearSearchButton.isHidden = true
+
         pageField.isBezeled = true
         pageField.bezelStyle = .roundedBezel
         pageField.isEditable = true
@@ -137,41 +198,9 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         moreMenuButton.menu = moreMenu
     }
 
-    private func buildLayout() {
-        let pageGroup = NSStackView(views: [previousPageButton, pageField, pageCountLabel, nextPageButton])
-        pageGroup.orientation = .horizontal
-        pageGroup.alignment = .centerY
-        pageGroup.spacing = 2
-        pageGroup.translatesAutoresizingMaskIntoConstraints = false
-
-        let separatorOne = Self.separator()
-        let separatorTwo = Self.separator()
-        let stack = NSStackView(views: [sidebarButton, navigationMenuButton, separatorOne, pageGroup, separatorTwo, zoomMenuButton, searchButton, searchField, annotationMenuButton, moreMenuButton])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 5
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 30)
-        ])
-    }
-
-    private static func separator() -> NSView {
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        view.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        return view
-    }
-
     private func buildMenus() {
         navigationMenu.autoenablesItems = false
+        addMenuHeader(to: navigationMenu, title: "Pages")
         addMenuItem(to: navigationMenu, title: "Pages", symbol: "rectangle.split.3x1", action: #selector(selectSidebarMode(_:)), value: SidebarMode.pages.rawValue)
         addMenuItem(to: navigationMenu, title: "Outline", symbol: "list.bullet.indent", action: #selector(selectSidebarMode(_:)), value: SidebarMode.outline.rawValue)
         navigationMenu.addItem(.separator())
@@ -180,6 +209,7 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         }
 
         zoomMenu.autoenablesItems = false
+        addMenuHeader(to: zoomMenu, title: "Zoom")
         addMenuItem(to: zoomMenu, title: "Fit Width", symbol: "arrow.left.and.right", action: #selector(selectZoom(_:)), value: "fitWidth")
         addMenuItem(to: zoomMenu, title: "Fit Page", symbol: "arrow.up.left.and.arrow.down.right", action: #selector(selectZoom(_:)), value: "fitPage")
         addMenuItem(to: zoomMenu, title: "Actual Size", symbol: "1.square", action: #selector(selectZoom(_:)), value: "actualSize")
@@ -188,11 +218,13 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         addMenuItem(to: zoomMenu, title: "Zoom In", symbol: "plus.magnifyingglass", action: #selector(zoomIn(_:)))
 
         annotationMenu.autoenablesItems = false
+        addMenuHeader(to: annotationMenu, title: "Markup")
         for tool in MarkupTool.allCases {
             addMenuItem(to: annotationMenu, title: tool.title, symbol: tool.symbolName, action: #selector(applyMarkup(_:)), value: tool.rawValue)
         }
 
         moreMenu.autoenablesItems = false
+        addMenuHeader(to: moreMenu, title: "More Actions")
         addMenuItem(to: moreMenu, title: "Insert Pages from PDF…", symbol: "doc.badge.plus", action: #selector(insertPages(_:)))
         addMenuItem(to: moreMenu, title: "Recognize Text in Document…", symbol: "text.viewfinder", action: #selector(recognizeText(_:)))
         moreMenu.addItem(.separator())
@@ -205,6 +237,12 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         addMenuItem(to: moreMenu, title: "Print…", action: #selector(printDocument(_:)))
         moreMenu.addItem(.separator())
         addMenuItem(to: moreMenu, title: "Delete Pages", action: #selector(deletePages(_:)))
+    }
+
+    private func addMenuHeader(to menu: NSMenu, title: String) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        menu.addItem(item)
     }
 
     private func addMenuItem(to menu: NSMenu, title: String, symbol: String? = nil, action: Selector, value: String? = nil) {
@@ -224,17 +262,27 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         let showingSearch = state.isSearchVisible
         searchButton.isHidden = showingSearch
         searchField.isHidden = !showingSearch
+        clearSearchButton.isHidden = !showingSearch
+        clearSearchButton.isEnabled = true
+        if state.searchQuery.isEmpty {
+            clearSearchButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close search")
+            clearSearchButton.setAccessibilityLabel("Close search")
+            clearSearchButton.toolTip = "Close search"
+        } else {
+            clearSearchButton.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "Clear search")
+            clearSearchButton.setAccessibilityLabel("Clear search")
+            clearSearchButton.toolTip = "Clear search"
+        }
         if searchField.stringValue != state.searchQuery {
             searchField.stringValue = state.searchQuery
         }
         if showingSearch != isShowingSearchField {
             isShowingSearchField = showingSearch
-            if showingSearch {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.state.isSearchVisible else { return }
-                    self.window?.makeFirstResponder(self.searchField)
-                }
-            }
+            updateSearchItemSizing()
+        }
+        if showingSearch && state.searchFocusRequest != lastSearchFocusRequest {
+            lastSearchFocusRequest = state.searchFocusRequest
+            focusSearchField()
         }
         pageField.stringValue = state.pageInput
         pageCountLabel.stringValue = "of \(document.pageCount)"
@@ -269,11 +317,44 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
         moreMenu.items.first(where: { $0.title == "Delete Pages" })?.isEnabled = pageEditEnabled && document.pageCount > 1 && state.selectedPages.count < document.pageCount
     }
 
+    private func updateSearchItemSizing() {
+        guard let searchItem else { return }
+        searchGroup.invalidateIntrinsicContentSize()
+        searchItem.view?.invalidateIntrinsicContentSize()
+        searchItem.view?.window?.toolbar?.validateVisibleItems()
+    }
+
+    private func focusSearchField(attempt: Int = 0) {
+        guard state.isSearchVisible else { return }
+        guard let window = searchField.window else {
+            guard attempt < 6 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.focusSearchField(attempt: attempt + 1)
+            }
+            return
+        }
+        window.makeFirstResponder(searchField)
+        guard window.firstResponder !== searchField, attempt < 6 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.focusSearchField(attempt: attempt + 1)
+        }
+    }
+
     private func setMenuState(_ menu: NSMenu, matching value: String?, allowedValues: Set<String>) {
         for item in menu.items {
             guard let represented = item.representedObject as? String, allowedValues.contains(represented) else { continue }
             item.state = represented == value ? .on : .off
         }
+    }
+
+    private static func separator() -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        view.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        return view
     }
 
     @objc private func toggleSidebar(_ sender: Any?) { state.isSidebarVisible.toggle() }
@@ -287,6 +368,13 @@ final class NativeDocumentToolbarView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func find(_ sender: Any?) { state.focusSearch() }
+    @objc private func clearOrCloseSearch(_ sender: Any?) {
+        if state.searchQuery.isEmpty {
+            state.isSearchVisible = false
+        }
+        state.searchQuery = ""
+        state.clearSearch()
+    }
     @objc private func searchFieldChanged(_ sender: NSSearchField) {
         state.searchQuery = sender.stringValue
         state.searchQueryChanged()
