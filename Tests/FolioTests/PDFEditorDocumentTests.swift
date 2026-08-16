@@ -184,6 +184,20 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertFalse(document.isDocumentEdited)
     }
 
+    func testNilAndEmptyFormValuesRemainDistinctForDirtyTracking() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeFormData(), ofType: "com.adobe.pdf")
+        guard let widget = document.pdfDocument?.page(at: 0)?.annotations.first else {
+            return XCTFail("Missing form widget")
+        }
+        let before = document.formValueSnapshot()
+        widget.widgetStringValue = nil
+        document.recordFormEdit(before: before)
+        document.refreshDocumentChangeCount()
+
+        XCTAssertTrue(document.isDocumentEdited)
+    }
+
     func testFailedSaveDoesNotClearDirtyState() throws {
         let document = try makeEditorDocument(pageCount: 1)
         document.rotatePages(at: [0], by: 90)
@@ -240,8 +254,8 @@ final class PDFEditorDocumentTests: XCTestCase {
         let document = PDFEditorDocument()
         try document.read(from: makeRichFormData(), ofType: "com.adobe.pdf")
         let fields = document.formFieldDescriptors()
-        XCTAssertEqual(fields.map(\.label), ["agree", "choice: A", "color"])
-        XCTAssertEqual(fields.map(\.kind), [.checkbox, .radio, .choice])
+        XCTAssertEqual(fields.map(\.label), ["agree", "choice: A", "choice: B", "submit", "color"])
+        XCTAssertEqual(fields.map(\.kind), [.checkbox, .radio, .radio, .unsupported, .choice])
         XCTAssertEqual(fields.last?.choices, ["Red", "Blue"])
 
         guard let checkbox = fields.first, let choice = fields.last else { return XCTFail("Missing form fields") }
@@ -253,7 +267,7 @@ final class PDFEditorDocumentTests: XCTestCase {
         let reopened = PDFDocument(data: try document.serializedData())
         let reopenedFields = reopened?.page(at: 0)?.annotations.filter { $0.type == "Widget" } ?? []
         XCTAssertEqual(reopenedFields.first?.buttonWidgetState.rawValue, 0)
-        XCTAssertEqual(reopenedFields.last?.widgetStringValue, "Red")
+        XCTAssertEqual(reopenedFields.first { $0.fieldName == "color" }?.widgetStringValue, "Red")
     }
 
     func testButtonAndChoiceFormValuesRoundTrip() throws {
@@ -306,8 +320,10 @@ final class PDFEditorDocumentTests: XCTestCase {
         try document.read(from: url, ofType: "com.adobe.pdf")
 
         let recognizedData = try await document.recognizedTextData()
+        let recognizedDocument = PDFDocument(data: recognizedData)
 
-        XCTAssertEqual(PDFDocument(data: recognizedData)?.pageCount, document.pageCount)
+        XCTAssertEqual(recognizedDocument?.pageCount, document.pageCount)
+        XCTAssertFalse(recognizedDocument?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
     func testCopyIsReopenableAndDoesNotChangeDocumentURL() throws {
@@ -376,6 +392,21 @@ final class PDFEditorDocumentTests: XCTestCase {
         radio.buttonWidgetStateString = "A"
         radio.buttonWidgetState = PDFWidgetCellState(rawValue: 0)!
         page.addAnnotation(radio)
+
+        let secondRadio = PDFAnnotation(bounds: CGRect(x: 130, y: 540, width: 32, height: 32), forType: .widget, withProperties: nil)
+        secondRadio.widgetFieldType = .button
+        secondRadio.widgetControlType = PDFWidgetControlType(rawValue: 1)!
+        secondRadio.fieldName = "choice"
+        secondRadio.buttonWidgetStateString = "B"
+        secondRadio.buttonWidgetState = PDFWidgetCellState(rawValue: 1)!
+        page.addAnnotation(secondRadio)
+
+        let pushButton = PDFAnnotation(bounds: CGRect(x: 80, y: 430, width: 120, height: 32), forType: .widget, withProperties: nil)
+        pushButton.widgetFieldType = .button
+        pushButton.widgetControlType = PDFWidgetControlType(rawValue: 0)!
+        pushButton.fieldName = "submit"
+        pushButton.caption = "Submit"
+        page.addAnnotation(pushButton)
 
         let choice = PDFAnnotation(bounds: CGRect(x: 80, y: 480, width: 220, height: 32), forType: .widget, withProperties: nil)
         choice.widgetFieldType = .choice

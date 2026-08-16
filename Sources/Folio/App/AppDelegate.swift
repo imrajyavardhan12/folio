@@ -127,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         mainMenu.addItem(navigateMenuItem)
 
         let toolsMenu = NSMenu(title: "Tools")
+        toolsMenu.addItem(menuItem("Form Fields…", action: #selector(showFormFields(_:)), key: "", target: self))
         toolsMenu.addItem(menuItem("Recognize Text in Document…", action: #selector(recognizeText(_:)), key: "", target: self))
         let toolsMenuItem = NSMenuItem(title: "Tools", action: nil, keyEquivalent: "")
         toolsMenuItem.submenu = toolsMenu
@@ -210,6 +211,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func findPrevious(_ sender: Any?) { post(.folioPreviousSearchResult) }
     @objc private func recognizeText(_ sender: Any?) { post(.folioRecognizeText) }
 
+    @objc private func showFormFields(_ sender: Any?) {
+        guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else { return }
+        controller.state.showFormFields()
+    }
+
     @objc private func openHelp(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "Folio"
@@ -220,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let controller = NSApp.keyWindow?.windowController as? PDFWindowController else {
             switch menuItem.action {
-            case #selector(printDocument(_:)), #selector(undoDocument(_:)), #selector(redoDocument(_:)), #selector(recognizeText(_:)):
+            case #selector(printDocument(_:)), #selector(undoDocument(_:)), #selector(redoDocument(_:)), #selector(recognizeText(_:)), #selector(showFormFields(_:)):
                 return false
             default:
                 return true
@@ -235,6 +241,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return controller.editorDocument.undoManager?.canRedo == true
         case #selector(recognizeText(_:)):
             return controller.editorDocument.pdfDocument?.isLocked == false && !controller.editorDocument.isOCRInProgress
+        case #selector(showFormFields(_:)):
+            return controller.editorDocument.hasFormFields
         default:
             return true
         }
