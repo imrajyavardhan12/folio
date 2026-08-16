@@ -23,7 +23,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        for document in NSDocumentController.shared.documents.compactMap({ $0 as? PDFEditorDocument }) {
+        let documents = NSDocumentController.shared.documents.compactMap { $0 as? PDFEditorDocument }
+        if let activeOCRDocument = documents.first(where: { $0.isOCRInProgress && $0.activeWindow != nil })
+            ?? documents.first(where: \.isOCRInProgress) {
+            let window = activeOCRDocument.activeWindow
+                ?? activeOCRDocument.windowControllers.compactMap(\.window).first
+            activeOCRDocument.presentOCRInProgressWarning(in: window)
+            return .terminateCancel
+        }
+        for document in documents {
             document.flushFormStates()
             document.refreshDocumentChangeCount()
         }
@@ -173,15 +181,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func saveDocument(_ sender: Any?) {
-        activeDocumentWindowController?.editorDocument.save(sender)
+        guard let document = activeDocumentWindowController?.editorDocument, !document.isOCRInProgress else { return }
+        document.save(sender)
     }
 
     @objc private func saveDocumentAs(_ sender: Any?) {
-        activeDocumentWindowController?.editorDocument.saveAs(sender)
+        guard let document = activeDocumentWindowController?.editorDocument, !document.isOCRInProgress else { return }
+        document.saveAs(sender)
     }
 
     @objc private func revertDocument(_ sender: Any?) {
-        activeDocumentWindowController?.editorDocument.revertToSaved(sender)
+        guard let document = activeDocumentWindowController?.editorDocument, !document.isOCRInProgress else { return }
+        document.revertToSaved(sender)
     }
 
     @objc private func saveCopy(_ sender: Any?) {
@@ -196,14 +207,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func undoDocument(_ sender: Any?) {
-        guard let controller = activeDocumentWindowController else { return }
+        guard let controller = activeDocumentWindowController,
+              !controller.editorDocument.isOCRInProgress else { return }
         controller.state.pdfViewModel.flushFormState()
         controller.editorDocument.undoManager?.undo()
         controller.editorDocument.refreshDocumentChangeCount()
     }
 
     @objc private func redoDocument(_ sender: Any?) {
-        guard let controller = activeDocumentWindowController else { return }
+        guard let controller = activeDocumentWindowController,
+              !controller.editorDocument.isOCRInProgress else { return }
         controller.state.pdfViewModel.flushFormState()
         controller.editorDocument.undoManager?.redo()
         controller.editorDocument.refreshDocumentChangeCount()
@@ -246,17 +259,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         switch menuItem.action {
         case #selector(saveDocument(_:)):
-            return controller.editorDocument.isDocumentEdited
+            return controller.editorDocument.isDocumentEdited && !controller.editorDocument.isOCRInProgress
         case #selector(saveDocumentAs(_:)):
-            return true
+            return !controller.editorDocument.isOCRInProgress
         case #selector(revertDocument(_:)):
-            return controller.editorDocument.fileURL != nil && controller.editorDocument.isDocumentEdited
+            return controller.editorDocument.fileURL != nil && controller.editorDocument.isDocumentEdited && !controller.editorDocument.isOCRInProgress
         case #selector(printDocument(_:)):
             return controller.editorDocument.canPrint && NSApp.keyWindow?.sheetParent == nil
         case #selector(undoDocument(_:)):
-            return controller.editorDocument.undoManager?.canUndo == true
+            return !controller.editorDocument.isOCRInProgress && controller.editorDocument.undoManager?.canUndo == true
         case #selector(redoDocument(_:)):
-            return controller.editorDocument.undoManager?.canRedo == true
+            return !controller.editorDocument.isOCRInProgress && controller.editorDocument.undoManager?.canRedo == true
         case #selector(recognizeText(_:)):
             return controller.editorDocument.pdfDocument?.isLocked == false && !controller.editorDocument.isOCRInProgress
         case #selector(showFormFields(_:)):

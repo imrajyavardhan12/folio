@@ -10,8 +10,17 @@ let package = Package(
         .executable(name: "Folio", targets: ["Folio"])
     ],
     targets: [
+        .target(
+            name: "FolioObjCBridge",
+            path: "Sources/FolioObjCBridge",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedFramework("AppKit")
+            ]
+        ),
         .executableTarget(
             name: "Folio",
+            dependencies: ["FolioObjCBridge"],
             path: "Sources/Folio",
             exclude: ["Resources"]
         ),

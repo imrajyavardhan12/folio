@@ -30,7 +30,7 @@ struct DocumentView: View {
                     }
 
                     if state.isRecognizingText {
-                        OCRProgressOverlay()
+                        OCRProgressOverlay(isCancelling: state.isCancellingOCR, onCancel: state.cancelOCR)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -177,21 +177,33 @@ private struct FormPermissionBanner: View {
 }
 
 private struct OCRProgressOverlay: View {
+    let isCancelling: Bool
+    let onCancel: () -> Void
+
     var body: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-                .controlSize(.small)
-            Text("Recognizing text…")
-                .font(.callout.weight(.semibold))
-            Text("Processing stays on this Mac.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        ZStack {
+            Color.clear
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(isCancelling ? "Cancellation requested…" : "Recognizing text…")
+                    .font(.callout.weight(.semibold))
+                Text("Processing stays on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(.bordered)
+                    .disabled(isCancelling)
+                    .accessibilityLabel(isCancelling ? "Stopping text recognition" : "Cancel text recognition")
+                    .accessibilityHint(isCancelling ? "PDFKit is finishing its current operation." : "Stops recognition at the next safe PDFKit boundary.")
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.15), radius: 14, y: 5)
         }
-        .padding(24)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .shadow(color: .black.opacity(0.15), radius: 14, y: 5)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Recognizing text locally")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
     }
 }
 

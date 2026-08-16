@@ -85,6 +85,14 @@ final class PDFWindowController: NSWindowController, NSToolbarDelegate, NSWindow
         toolbarController.makeToolbarItem(for: itemIdentifier)
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !editorDocument.isOCRInProgress else {
+            editorDocument.presentOCRInProgressWarning(in: sender)
+            return false
+        }
+        return true
+    }
+
     func windowWillClose(_ notification: Notification) {
         NotificationCenter.default.post(name: .folioDocumentDidClose, object: editorDocument)
     }

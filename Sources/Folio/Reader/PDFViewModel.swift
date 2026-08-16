@@ -35,6 +35,14 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
     private var lastFormFingerprint: Int?
     private var lastFormSnapshot: [PDFEditorDocument.FormValueSnapshot] = []
 
+    func setInteractionEnabled(_ enabled: Bool) {
+        guard let pdfView else { return }
+        if !enabled {
+            pdfView.window?.makeFirstResponder(nil)
+        }
+        pdfView.isHidden = !enabled
+    }
+
     func connect(pdfView: PDFView, document: PDFEditorDocument) {
         if observedView !== pdfView {
             removeObservers()
@@ -59,6 +67,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
                 self.syncCurrentPage()
             }
         }
+        setInteractionEnabled(!document.isOCRInProgress)
         startFormMonitorIfNeeded()
         configureAppearance(of: pdfView)
     }

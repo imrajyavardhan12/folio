@@ -1,4 +1,5 @@
 import AppKit
+import FolioObjCBridge
 import Foundation
 import PDFKit
 import SwiftUI
@@ -89,9 +90,37 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     }
 
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        if isOCRInProgress {
+            presentOCRInProgressWarning(in: activeWindow)
+            notifyShouldClose(delegate: delegate, selector: selector, contextInfo: contextInfo, shouldClose: false)
+            return
+        }
         flushFormStates()
         refreshDocumentChangeCount()
         super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    func presentOCRInProgressWarning(in window: NSWindow?) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Text Recognition Is Still Running"
+        alert.informativeText = "Wait for local text recognition to finish, or choose Cancel in the document window before closing Folio."
+        alert.addButton(withTitle: "OK")
+        if let window {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
+    }
+
+    private func notifyShouldClose(
+        delegate: Any,
+        selector: Selector?,
+        contextInfo: UnsafeMutableRawPointer?,
+        shouldClose: Bool
+    ) {
+        guard let selector, let object = delegate as? NSObject else { return }
+        FolioNotifyDocumentShouldClose(object, selector, self, shouldClose, contextInfo)
     }
 
     private func flushPendingFormEdits() {
@@ -200,11 +229,18 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         }.value
     }
 
-    func replace(with data: Data, actionName: String) throws {
+    func replace(with data: Data, actionName: String, expectedRevision: Int? = nil) throws {
         guard let replacement = PDFDocument(data: data), replacement.pageCount == pageCount else {
             throw FolioError.cannotWritePDF
         }
         flushFormStates()
+        if isOCRInProgress {
+            guard let expectedRevision, expectedRevision == revision else {
+                throw FolioError.documentChangedDuringOperation
+            }
+        } else if let expectedRevision, expectedRevision != revision {
+            throw FolioError.documentChangedDuringOperation
+        }
         guard let before = pdfDocument?.dataRepresentation() else { throw FolioError.noPDFData }
         install(replacement)
         updateChangeCount(.changeDone)
@@ -411,18 +447,22 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     }
 
     var canEditPages: Bool {
-        guard let pdf = pdfDocument, !pdf.isLocked else { return false }
+        guard !isOCRInProgress, let pdf = pdfDocument, !pdf.isLocked else { return false }
         return !pdf.isEncrypted || pdf.allowsDocumentAssembly
     }
 
     var canAnnotate: Bool {
-        guard let pdf = pdfDocument, !pdf.isLocked else { return false }
+        guard !isOCRInProgress, let pdf = pdfDocument, !pdf.isLocked else { return false }
         return !pdf.isEncrypted || pdf.allowsCommenting
     }
 
-    var canEditForms: Bool {
+    private var canEditFormsByPermission: Bool {
         guard let pdf = pdfDocument, !pdf.isLocked else { return false }
         return !pdf.isEncrypted || pdf.allowsFormFieldEntry
+    }
+
+    var canEditForms: Bool {
+        !isOCRInProgress && canEditFormsByPermission
     }
 
     var hasFormFields: Bool {
@@ -433,7 +473,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     }
 
     var formEditingDenied: Bool {
-        hasFormFields && pdfDocument?.isLocked == false && !canEditForms
+        hasFormFields && pdfDocument?.isLocked == false && !isOCRInProgress && !canEditFormsByPermission
     }
 
     var canPrint: Bool {
@@ -540,6 +580,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
     }
 
     func performMutation(named actionName: String, _ mutation: () -> Void) {
+        guard !isOCRInProgress else { return }
         flushFormStates()
         guard let pdf = pdfDocument, let before = pdf.dataRepresentation() else { return }
         mutation()

@@ -30,6 +30,7 @@ enum FolioError: LocalizedError {
     case noPDFData
     case unreadablePDF
     case cannotWritePDF
+    case documentChangedDuringOperation
     case invalidPage
     case emptyExtraction
 
@@ -41,6 +42,8 @@ enum FolioError: LocalizedError {
             return "The file does not contain a readable PDF document."
         case .cannotWritePDF:
             return "Folio could not safely write the PDF. Your original file was not changed."
+        case .documentChangedDuringOperation:
+            return "The document changed while Folio was processing it. The current document was kept unchanged."
         case .invalidPage:
             return "That page is no longer available."
         case .emptyExtraction:

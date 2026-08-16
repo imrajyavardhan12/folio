@@ -184,6 +184,26 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertFalse(document.isDocumentEdited)
     }
 
+    func testDocumentMutationsAreBlockedDuringOCR() throws {
+        let document = try makeEditorDocument(pageCount: 1)
+        XCTAssertTrue(document.beginOCR())
+        document.rotatePages(at: [0], by: 90)
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.rotation, 0)
+        let sourceData = try document.serializedData()
+        let sourceRevision = document.revision
+        XCTAssertThrowsError(try document.replace(
+            with: sourceData,
+            actionName: "Unrelated Replacement",
+            expectedRevision: sourceRevision + 1
+        ))
+        XCTAssertNoThrow(try document.replace(
+            with: sourceData,
+            actionName: "Recognize Text",
+            expectedRevision: sourceRevision
+        ))
+        document.endOCR()
+    }
+
     func testSuccessfulSaveClearsForcedDirtyAfterMixedUndo() throws {
         let document = PDFEditorDocument()
         try document.read(from: makeFormData(), ofType: "com.adobe.pdf")

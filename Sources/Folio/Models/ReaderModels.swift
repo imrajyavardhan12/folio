@@ -123,6 +123,7 @@ final class DocumentViewState: ObservableObject {
     @Published private(set) var isSearching = false
     @Published private(set) var searchMessage: String?
     @Published private(set) var isRecognizingText = false
+    @Published private(set) var isCancellingOCR = false
 
     private var searchTask: Task<Void, Never>?
     private var ocrTask: Task<Void, Never>?
@@ -366,17 +367,27 @@ final class DocumentViewState: ObservableObject {
               document.beginOCR() else { return }
         clearSearch()
         isRecognizingText = true
+        isCancellingOCR = false
+        pdfViewModel.setInteractionEnabled(false)
         let editorDocument = document
+        editorDocument.flushFormStates()
+        let sourceRevision = editorDocument.revision
         let presentationWindow = pdfViewModel.pdfView?.window ?? editorDocument.activeWindow
         ocrTask = Task { @MainActor [weak self, editorDocument] in
             defer {
                 editorDocument.endOCR()
+                self?.pdfViewModel.setInteractionEnabled(true)
+                self?.isCancellingOCR = false
             }
             guard let self else { return }
             do {
                 let recognizedData = try await editorDocument.recognizedTextData()
                 try Task.checkCancellation()
-                try editorDocument.replace(with: recognizedData, actionName: "Recognize Text")
+                try editorDocument.replace(
+                    with: recognizedData,
+                    actionName: "Recognize Text",
+                    expectedRevision: sourceRevision
+                )
                 self.isRecognizingText = false
             } catch is CancellationError {
                 self.isRecognizingText = false
@@ -385,6 +396,12 @@ final class DocumentViewState: ObservableObject {
                 presentError(error, informativeText: "Folio kept the current document unchanged.", in: presentationWindow)
             }
         }
+    }
+
+    func cancelOCR() {
+        guard isRecognizingText else { return }
+        isCancellingOCR = true
+        ocrTask?.cancel()
     }
 
     func deleteSelectedPages() {

@@ -73,7 +73,13 @@ private struct FormFieldsPanelView: View {
 
             Divider()
 
-            if document.pdfDocument?.isLocked == true {
+            if document.isOCRInProgress {
+                Label("Form editing is paused while text recognition runs.", systemImage: "hourglass")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+            } else if document.pdfDocument?.isLocked == true {
                 Label("Unlock the PDF to edit its form fields.", systemImage: "lock.fill")
                     .font(.callout)
                     .foregroundStyle(.secondary)
