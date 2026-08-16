@@ -233,6 +233,7 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
         addMenuHeader(to: moreMenu, title: "More Actions")
         addMenuItem(to: moreMenu, title: "Insert Pages from PDF…", symbol: "doc.badge.plus", action: #selector(insertPages(_:)))
         addMenuItem(to: moreMenu, title: "Recognize Text in Document…", symbol: "text.viewfinder", action: #selector(recognizeText(_:)))
+        addMenuItem(to: moreMenu, title: "Form Fields…", symbol: "list.bullet", action: #selector(showFormFields(_:)))
         moreMenu.addItem(.separator())
         addMenuItem(to: moreMenu, title: "Rotate Clockwise", symbol: "rotate.right", action: #selector(rotateClockwise(_:)))
         addMenuItem(to: moreMenu, title: "Rotate Counterclockwise", symbol: "rotate.left", action: #selector(rotateCounterclockwise(_:)))
@@ -315,6 +316,7 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
         if let recognize = moreMenu.items.first(where: { $0.title == "Recognize Text in Document…" }) {
             recognize.isEnabled = document.pdfDocument?.isLocked == false && !document.isOCRInProgress
         }
+        moreMenu.items.first(where: { $0.title == "Form Fields…" })?.isEnabled = document.hasFormFields
         let pageEditEnabled = document.canEditPages && !state.selectedPages.isEmpty
         for title in ["Rotate Clockwise", "Rotate Counterclockwise", "Duplicate Pages"] {
             moreMenu.items.first(where: { $0.title == title })?.isEnabled = pageEditEnabled
@@ -411,6 +413,7 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
     }
     @objc private func insertPages(_ sender: Any?) { state.insertPagesFromPDF() }
     @objc private func recognizeText(_ sender: Any?) { state.recognizeText() }
+    @objc private func showFormFields(_ sender: Any?) { state.showFormFields() }
     @objc private func rotateClockwise(_ sender: Any?) { state.rotateSelectedPages(by: 90) }
     @objc private func rotateCounterclockwise(_ sender: Any?) { state.rotateSelectedPages(by: -90) }
     @objc private func duplicatePages(_ sender: Any?) { state.duplicateSelectedPages() }

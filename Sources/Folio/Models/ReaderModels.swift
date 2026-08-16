@@ -126,6 +126,7 @@ final class DocumentViewState: ObservableObject {
 
     private var searchTask: Task<Void, Never>?
     private var ocrTask: Task<Void, Never>?
+    private var formFieldsPanelController: FormFieldsPanelController?
     private let searchCoordinator: PDFSearchCoordinator
     private var searchGeneration = 0
 
@@ -345,6 +346,18 @@ final class DocumentViewState: ObservableObject {
 
     func applyMarkup(_ tool: MarkupTool) {
         pdfViewModel.applyMarkup(tool)
+    }
+
+    func showFormFields() {
+        guard document.hasFormFields,
+              let parent = pdfViewModel.pdfView?.window else { return }
+        if let existing = formFieldsPanelController, existing.window?.isVisible == true {
+            existing.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let controller = FormFieldsPanelController(document: document)
+        formFieldsPanelController = controller
+        controller.present(from: parent)
     }
 
     func recognizeText() {

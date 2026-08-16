@@ -236,6 +236,26 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertEqual(after, saved)
     }
 
+    func testFormFieldInspectorDescriptorsAndUpdatesWidgets() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeRichFormData(), ofType: "com.adobe.pdf")
+        let fields = document.formFieldDescriptors()
+        XCTAssertEqual(fields.map(\.label), ["agree", "choice: A", "color"])
+        XCTAssertEqual(fields.map(\.kind), [.checkbox, .radio, .choice])
+        XCTAssertEqual(fields.last?.choices, ["Red", "Blue"])
+
+        guard let checkbox = fields.first, let choice = fields.last else { return XCTFail("Missing form fields") }
+        document.updateFormField(checkbox, isOn: false)
+        document.updateFormField(choice, stringValue: "Red")
+
+        XCTAssertFalse(document.formFieldIsOn(checkbox))
+        XCTAssertEqual(document.formFieldValue(for: choice), "Red")
+        let reopened = PDFDocument(data: try document.serializedData())
+        let reopenedFields = reopened?.page(at: 0)?.annotations.filter { $0.type == "Widget" } ?? []
+        XCTAssertEqual(reopenedFields.first?.buttonWidgetState.rawValue, 0)
+        XCTAssertEqual(reopenedFields.last?.widgetStringValue, "Red")
+    }
+
     func testButtonAndChoiceFormValuesRoundTrip() throws {
         let document = PDFEditorDocument()
         try document.read(from: makeRichFormData(), ofType: "com.adobe.pdf")

@@ -213,12 +213,104 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         undoManager?.setActionName(actionName)
     }
 
+    enum FormFieldKind: Equatable {
+        case text
+        case choice
+        case checkbox
+        case radio
+        case unsupported
+    }
+
+    struct FormFieldDescriptor: Identifiable, Equatable {
+        let id: String
+        let pageIndex: Int
+        let annotationIndex: Int
+        let label: String
+        let kind: FormFieldKind
+        let choices: [String]
+    }
+
     struct FormValueSnapshot: Equatable {
         let pageIndex: Int
         let annotationIndex: Int
         let widgetStringValue: String?
         let buttonWidgetState: Int
         let buttonWidgetStateString: String
+    }
+
+    func formFieldDescriptors() -> [FormFieldDescriptor] {
+        guard let pdf = pdfDocument else { return [] }
+        return (0..<pdf.pageCount).flatMap { pageIndex -> [FormFieldDescriptor] in
+            guard let page = pdf.page(at: pageIndex) else { return [] }
+            return page.annotations.enumerated().compactMap { (annotationIndex, annotation) -> FormFieldDescriptor? in
+                guard annotation.type == "Widget" else { return nil }
+                let kind: FormFieldKind
+                if annotation.widgetFieldType == .text {
+                    kind = .text
+                } else if annotation.widgetFieldType == .choice {
+                    kind = .choice
+                } else if annotation.widgetFieldType == .button {
+                    switch annotation.widgetControlType.rawValue {
+                    case 1: kind = .radio
+                    case 2: kind = .checkbox
+                    default: kind = .unsupported
+                    }
+                } else {
+                    kind = .unsupported
+                }
+                let fieldName = annotation.fieldName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let baseLabel = fieldName.isEmpty ? "Field \(annotationIndex + 1)" : fieldName
+                let stateLabel = annotation.buttonWidgetStateString.trimmingCharacters(in: .whitespacesAndNewlines)
+                let label = kind == .radio && !stateLabel.isEmpty ? "\(baseLabel): \(stateLabel)" : baseLabel
+                return FormFieldDescriptor(
+                    id: "\(pageIndex)-\(annotationIndex)",
+                    pageIndex: pageIndex,
+                    annotationIndex: annotationIndex,
+                    label: label,
+                    kind: kind,
+                    choices: annotation.choices ?? []
+                )
+            }
+        }
+    }
+
+    func formFieldValue(for descriptor: FormFieldDescriptor) -> String {
+        guard let annotation = formAnnotation(for: descriptor) else { return "" }
+        return annotation.widgetStringValue ?? annotation.buttonWidgetStateString
+    }
+
+    func formFieldIsOn(_ descriptor: FormFieldDescriptor) -> Bool {
+        formAnnotation(for: descriptor)?.buttonWidgetState.rawValue == 1
+    }
+
+    func updateFormField(_ descriptor: FormFieldDescriptor, stringValue: String? = nil, isOn: Bool? = nil) {
+        guard canEditForms,
+              let annotation = formAnnotation(for: descriptor) else { return }
+        let before = formValueSnapshot()
+        if let stringValue {
+            annotation.widgetStringValue = stringValue
+        }
+        if let isOn {
+            annotation.buttonWidgetState = PDFWidgetCellState(rawValue: isOn ? 1 : 0)!
+            if isOn,
+               descriptor.kind == .radio,
+               let fieldName = annotation.fieldName {
+                for pageIndex in 0..<pdfDocument!.pageCount {
+                    for other in pdfDocument!.page(at: pageIndex)?.annotations ?? [] where
+                        other.type == "Widget" && other.fieldName == fieldName && other !== annotation {
+                        other.buttonWidgetState = PDFWidgetCellState(rawValue: 0)!
+                    }
+                }
+            }
+        }
+        recordFormEdit(before: before)
+    }
+
+    private func formAnnotation(for descriptor: FormFieldDescriptor) -> PDFAnnotation? {
+        guard let page = pdfDocument?.page(at: descriptor.pageIndex),
+              page.annotations.indices.contains(descriptor.annotationIndex) else { return nil }
+        let annotation = page.annotations[descriptor.annotationIndex]
+        return annotation.type == "Widget" ? annotation : nil
     }
 
     func formValueSnapshot() -> [FormValueSnapshot] {
@@ -248,6 +340,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
                 hasWidgets = true
                 hasher.combine(annotation.fieldName ?? "")
                 hasher.combine(annotation.widgetFieldType.rawValue)
+                hasher.combine(annotation.widgetStringValue != nil)
                 hasher.combine(annotation.widgetStringValue ?? "")
                 hasher.combine(annotation.buttonWidgetState.rawValue)
                 hasher.combine(annotation.buttonWidgetStateString)
@@ -485,6 +578,7 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
                 hasher.combine(annotation.type ?? "")
                 hasher.combine(annotation.contents ?? "")
                 hasher.combine(annotation.fieldName ?? "")
+                hasher.combine(annotation.widgetStringValue != nil)
                 hasher.combine(annotation.widgetStringValue ?? "")
                 hasher.combine(annotation.buttonWidgetState.rawValue)
                 hasher.combine(annotation.buttonWidgetStateString)
