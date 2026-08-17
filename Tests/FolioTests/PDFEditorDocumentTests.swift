@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import PDFKit
 import XCTest
 @testable import Folio
@@ -109,10 +110,8 @@ final class PDFEditorDocumentTests: XCTestCase {
     }
 
     func testAsyncSearchCompletesForARealTextPDF() async throws {
-        let url = URL(fileURLWithPath: "/Users/rvs/Developer/LegalCoPilot/data/raw/CPC.pdf")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "Host fixture is not available")
         let document = PDFEditorDocument()
-        try document.read(from: url, ofType: "com.adobe.pdf")
+        try document.read(from: makeSearchableTextData(pageCount: 8), ofType: "com.adobe.pdf")
         let state = DocumentViewState(document: document)
         state.searchQuery = "section"
         state.searchQueryChanged()
@@ -457,10 +456,8 @@ final class PDFEditorDocumentTests: XCTestCase {
     }
 
     func testLocalOCROutputIsReopenable() async throws {
-        let url = URL(fileURLWithPath: "/Users/rvs/Documents/Forms /Hdfc receipt.pdf")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "Host OCR fixture is not available")
         let document = PDFEditorDocument()
-        try document.read(from: url, ofType: "com.adobe.pdf")
+        try document.read(from: makeOCRFixtureData(), ofType: "com.adobe.pdf")
 
         let recognizedData = try await document.recognizedTextData()
         let recognizedDocument = PDFDocument(data: recognizedData)
@@ -583,6 +580,75 @@ final class PDFEditorDocumentTests: XCTestCase {
         let data = try makeDocumentData(pageCount: pageCount)
         guard let document = PDFDocument(data: data) else { throw FolioError.unreadablePDF }
         return document
+    }
+
+    private func makeSearchableTextData(pageCount: Int) throws -> Data {
+        var mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let output = NSMutableData()
+        guard let consumer = CGDataConsumer(data: output as CFMutableData),
+              let context = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw FolioError.noPDFData
+        }
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 20),
+            .foregroundColor: NSColor.black
+        ]
+        for index in 0..<pageCount {
+            context.beginPDFPage(nil)
+            let graphics = NSGraphicsContext(cgContext: context, flipped: false)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = graphics
+            NSAttributedString(
+                string: "section res judicata section page \(index + 1)",
+                attributes: attributes
+            ).draw(at: CGPoint(x: 60, y: 700))
+            NSGraphicsContext.restoreGraphicsState()
+            context.endPDFPage()
+        }
+        context.closePDF()
+        return output as Data
+    }
+
+    private func makeOCRFixtureData() throws -> Data {
+        let width = 1_200
+        let height = 800
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw FolioError.noPDFData
+        }
+
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let graphics = NSGraphicsContext(cgContext: context, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = graphics
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 42),
+            .foregroundColor: NSColor.black
+        ]
+        NSAttributedString(string: "Folio OCR fixture line one", attributes: attributes)
+            .draw(at: CGPoint(x: 80, y: 600))
+        NSAttributedString(string: "Local text recognition should preserve this line.", attributes: attributes)
+            .draw(at: CGPoint(x: 80, y: 500))
+        NSGraphicsContext.restoreGraphicsState()
+
+        guard let image = context.makeImage(),
+              let page = PDFPage(image: NSImage(cgImage: image, size: NSSize(width: width, height: height))) else {
+            throw FolioError.noPDFData
+        }
+        let document = PDFDocument()
+        document.insert(page, at: 0)
+        guard let data = document.dataRepresentation() else { throw FolioError.noPDFData }
+        return data
     }
 
     private func makeDocumentData(pageCount: Int) throws -> Data {

@@ -13,4 +13,4 @@ Folio cannot control system-level behavior outside the app, such as macOS file-p
 
 ## Reporting a privacy or security issue
 
-Please do not post sensitive PDFs, passwords, personal data, or exploit details in a public issue. Contact the maintainers privately with a minimal reproduction and the affected commit or release.
+Please do not post sensitive PDFs, passwords, personal data, or exploit details in a public issue. Follow the private reporting guidance in [SECURITY.md](../SECURITY.md) with a minimal reproduction and the affected commit or release.

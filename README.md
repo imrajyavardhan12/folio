@@ -19,6 +19,7 @@ The repository uses Swift Package Manager so it can be opened directly in Xcode 
 - [Roadmap and status](docs/ROADMAP.md) — current capabilities, priorities, and deliberate future decisions.
 - [Accessibility](docs/ACCESSIBILITY.md) — supported controls, limitations, and contribution expectations.
 - [Privacy](docs/PRIVACY.md) — local processing and data-handling boundaries.
+- [Security](SECURITY.md) — vulnerability reporting and project scope.
 - [Contributing](CONTRIBUTING.md) — pull requests, tests, and issue reports.
 - [Changelog](CHANGELOG.md) — release history.
 
@@ -35,7 +36,7 @@ make install     # copy Folio.app to ~/Applications
 To open a PDF from the shell:
 
 ```sh
-open Folio.app path/to/document.pdf
+open -a Folio.app path/to/document.pdf
 ```
 
 ## Current capabilities
