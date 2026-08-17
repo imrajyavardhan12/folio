@@ -2,6 +2,7 @@
 
 Folio is a native, local-first PDF workspace for macOS. It uses AppKit, SwiftUI, PDFKit, and on-device PDFKit OCR rather than a web runtime or document cloud service.
 
+> Folio is an early-stage open-source project. Start with the [development guide](DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), and [roadmap](docs/ROADMAP.md).
 
 ## Requirements
 
@@ -10,6 +11,16 @@ Folio is a native, local-first PDF workspace for macOS. It uses AppKit, SwiftUI,
 - Swift 6.x
 
 The repository uses Swift Package Manager so it can be opened directly in Xcode without generated project files. The Makefile uses `/Applications/Xcode.app/Contents/Developer` explicitly because some machines select Command Line Tools with `xcode-select`.
+
+## Documentation
+
+- [Development guide](DEVELOPMENT.md) — setup, project shape, testing, and validation.
+- [Architecture](docs/ARCHITECTURE.md) — ownership, lifecycle, concurrency, and PDFKit boundaries.
+- [Roadmap and status](docs/ROADMAP.md) — current capabilities, priorities, and deliberate future decisions.
+- [Accessibility](docs/ACCESSIBILITY.md) — supported controls, limitations, and contribution expectations.
+- [Privacy](docs/PRIVACY.md) — local processing and data-handling boundaries.
+- [Contributing](CONTRIBUTING.md) — pull requests, tests, and issue reports.
+- [Changelog](CHANGELOG.md) — release history.
 
 ## Build and run
 
