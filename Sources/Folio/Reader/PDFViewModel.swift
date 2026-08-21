@@ -28,6 +28,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
     @Published private(set) var currentScale: CGFloat = 1
 
     private var observedView: PDFView?
+    private weak var observedDocument: PDFEditorDocument?
     private var appliedReadingMode: ReadingMode?
     private var appliedZoomMode: ZoomMode?
     private var formMonitor: Timer?
@@ -44,6 +45,9 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
     }
 
     func connect(pdfView: PDFView, document: PDFEditorDocument) {
+        if let folioPDFView = pdfView as? FolioPDFView {
+            folioPDFView.editorDocument = document
+        }
         if observedView !== pdfView {
             removeObservers()
             observedView = pdfView
@@ -55,6 +59,19 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged(_:)), name: .PDFViewScaleChanged, object: pdfView)
             NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged(_:)), name: .PDFViewSelectionChanged, object: pdfView)
             NotificationCenter.default.addObserver(self, selector: #selector(annotationHit(_:)), name: .PDFViewAnnotationHit, object: pdfView)
+        }
+
+        if observedDocument !== document {
+            if let observedDocument {
+                NotificationCenter.default.removeObserver(self, name: .folioDocumentContentDidChange, object: observedDocument)
+            }
+            observedDocument = document
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(documentContentDidChange(_:)),
+                name: .folioDocumentContentDidChange,
+                object: document
+            )
         }
 
         if pdfView.document !== document.pdfDocument {
@@ -83,8 +100,22 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             NotificationCenter.default.removeObserver(self, name: .PDFViewSelectionChanged, object: observedView)
             NotificationCenter.default.removeObserver(self, name: .PDFViewAnnotationHit, object: observedView)
         }
+        if let observedDocument {
+            NotificationCenter.default.removeObserver(self, name: .folioDocumentContentDidChange, object: observedDocument)
+        }
         stopFormMonitoring()
         observedView = nil
+        observedDocument = nil
+    }
+
+    @objc private func documentContentDidChange(_ notification: Notification) {
+        guard let changedDocument = notification.object as? PDFEditorDocument,
+              changedDocument === document,
+              let pdfView else { return }
+        for page in pdfView.visiblePages {
+            pdfView.annotationsChanged(on: page)
+        }
+        pdfView.needsDisplay = true
     }
 
     private func configureAppearance(of view: PDFView) {
@@ -230,20 +261,17 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         }
 
         let subtype: PDFAnnotationSubtype
-        let color: NSColor
         switch tool {
         case .highlight:
             subtype = .highlight
-            color = .systemYellow
         case .underline:
             subtype = .underline
-            color = .systemBlue
         case .strikeOut:
             subtype = .strikeOut
-            color = .systemRed
         case .text, .signature, .note:
             return
         }
+        let color = state?.markupColor.color ?? .systemYellow
 
         let lineSelections = selection.selectionsByLine()
         let selections = lineSelections.isEmpty ? [selection] : lineSelections
@@ -298,7 +326,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         )
         document.performMutation(named: "Add Signature") {
             let annotation = PDFAnnotation(bounds: box, forType: .ink, withProperties: nil)
-            annotation.color = .black
+            annotation.color = state?.markupColor.color ?? .black
             let scaleX = box.width / drawing.canvasSize.width
             let scaleY = box.height / drawing.canvasSize.height
             for stroke in drawing.strokes {
@@ -335,7 +363,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
             let annotation = PDFAnnotation(bounds: box, forType: .freeText, withProperties: nil)
             annotation.contents = contents
             annotation.font = NSFont.systemFont(ofSize: 14)
-            annotation.fontColor = .labelColor
+            annotation.fontColor = state?.markupColor.color ?? .labelColor
             annotation.color = .clear
             page.addAnnotation(annotation)
         }
@@ -360,6 +388,7 @@ final class PDFViewModel: NSObject, ObservableObject, PDFViewDelegate {
         let noteBounds = CGRect(x: pageBounds.minX + 28, y: pageBounds.maxY - 56, width: 24, height: 24)
         document.performMutation(named: "Add Note") {
             let note = PDFAnnotation(bounds: noteBounds, forType: .text, withProperties: nil)
+            note.color = state?.markupColor.color ?? .systemYellow
             note.contents = contents
             page.addAnnotation(note)
         }

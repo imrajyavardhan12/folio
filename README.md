@@ -45,7 +45,7 @@ open -a Folio.app path/to/document.pdf
 - PDFKit reading with continuous, single-page, and two-page modes, fit-width/page, actual-size and zoom controls, page navigation, outline navigation, text selection/copy, and password prompts.
 - Pages sidebar with lazy cached thumbnails, multi-selection, drag reordering, rotation, deletion, duplication, insertion from another PDF, extraction, and undo/redo.
 - Debounced cancellable PDFKit search with match highlighting, result snippets, next/previous navigation, and result selection.
-- Highlight, underline, strikethrough, prompted text boxes, prompted page notes, and drawn visual signature ink annotations (explicitly not cryptographic signing).
+- Highlight, underline, strikethrough, prompted text boxes, prompted page notes, and drawn visual signature ink annotations with a color palette and draggable placement (explicitly not cryptographic signing).
 - Local OCR through PDFKit's `saveTextFromOCROption`; recognized text is embedded as selectable text without uploading the document.
 
 ## Architecture

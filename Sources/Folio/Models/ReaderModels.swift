@@ -96,6 +96,34 @@ enum MarkupTool: String, CaseIterable, Identifiable {
     }
 }
 
+enum MarkupColor: String, CaseIterable, Identifiable {
+    case yellow
+    case orange
+    case red
+    case green
+    case blue
+    case purple
+    case black
+
+    var id: Self { self }
+
+    var title: String {
+        rawValue.capitalized
+    }
+
+    var color: NSColor {
+        switch self {
+        case .yellow: return .systemYellow
+        case .orange: return .systemOrange
+        case .red: return .systemRed
+        case .green: return .systemGreen
+        case .blue: return .systemBlue
+        case .purple: return .systemPurple
+        case .black: return .black
+        }
+    }
+}
+
 struct OutlineEntry: Identifiable {
     let id: UUID
     let title: String
@@ -112,6 +140,7 @@ final class DocumentViewState: ObservableObject {
     @Published var isSidebarVisible = true
     @Published var readingMode: ReadingMode = .continuous
     @Published var zoomMode: ZoomMode = .fitWidth
+    @Published var markupColor: MarkupColor = .yellow
     @Published var currentPageIndex = 0
     @Published var pageInput = "1"
     @Published var selectedPages: Set<Int> = [0]
@@ -217,6 +246,10 @@ final class DocumentViewState: ObservableObject {
         } else {
             setZoom(.fitPage)
         }
+    }
+
+    func setMarkupColor(_ color: MarkupColor) {
+        markupColor = color
     }
 
     func toggleSearch() {

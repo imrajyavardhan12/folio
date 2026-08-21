@@ -32,6 +32,29 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertEqual(reopened?.page(at: 0)?.annotations.first?.type, "Ink")
     }
 
+    func testAnnotationMoveIsUndoable() throws {
+        let document = try makeEditorDocument(pageCount: 1)
+        guard let page = document.pdfDocument?.page(at: 0) else { return XCTFail("Missing page") }
+        let annotation = PDFAnnotation(bounds: CGRect(x: 40, y: 40, width: 120, height: 60), forType: .ink, withProperties: nil)
+        page.addAnnotation(annotation)
+        document.markCurrentContentAsLoaded()
+        let originalBounds = annotation.bounds
+        let movedBounds = originalBounds.offsetBy(dx: 160, dy: 90)
+
+        XCTAssertTrue(document.moveAnnotation(annotation, on: page, from: originalBounds, to: movedBounds))
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.annotations.first?.bounds, movedBounds)
+        XCTAssertEqual(PDFDocument(data: try document.serializedData())?.page(at: 0)?.annotations.first?.bounds, movedBounds)
+        XCTAssertTrue(document.isDocumentEdited)
+
+        document.undoManager?.undo()
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.annotations.first?.bounds, originalBounds)
+        XCTAssertFalse(document.isDocumentEdited)
+
+        document.undoManager?.redo()
+        XCTAssertEqual(document.pdfDocument?.page(at: 0)?.annotations.first?.bounds, movedBounds)
+        XCTAssertTrue(document.isDocumentEdited)
+    }
+
     func testMarkupAnnotationsRoundTrip() throws {
         let document = try makeEditorDocument(pageCount: 1)
         guard let page = document.pdfDocument?.page(at: 0) else { return XCTFail("Missing page") }
@@ -56,6 +79,85 @@ final class PDFEditorDocumentTests: XCTestCase {
         XCTAssertEqual(substantiveTypes, Set(["Highlight", "Underline", "StrikeOut", "FreeText", "Text"]))
         XCTAssertTrue(annotations.contains { $0.contents == "Text box" })
         XCTAssertTrue(annotations.contains { $0.contents == "Note" })
+    }
+
+    func testSelectedMarkupColorIsUsedForHighlight() throws {
+        let document = PDFEditorDocument()
+        try document.read(from: makeSearchableTextData(pageCount: 1), ofType: "com.adobe.pdf")
+        let state = DocumentViewState(document: document)
+        let pdfView = PDFView()
+        state.connect(pdfView: pdfView)
+        guard let page = document.pdfDocument?.page(at: 0),
+              let selection = page.selection(for: page.bounds(for: .mediaBox)) else {
+            return XCTFail("Missing searchable selection")
+        }
+        pdfView.setCurrentSelection(selection, animate: false)
+        state.setMarkupColor(.green)
+        state.applyMarkup(.highlight)
+
+        guard let annotation = page.annotations.first(where: { $0.type == "Highlight" }),
+              let actual = annotation.color.usingColorSpace(.deviceRGB),
+              let expected = MarkupColor.green.color.usingColorSpace(.deviceRGB) else {
+            return XCTFail("Missing colored highlight")
+        }
+        XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.01)
+        XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.01)
+        XCTAssertEqual(actual.alphaComponent, 0.45, accuracy: 0.01)
+    }
+
+    func testAnnotationDragGeometryClampsToPage() {
+        let pageBounds = CGRect(x: 0, y: 0, width: 600, height: 800)
+        let original = CGRect(x: 40, y: 50, width: 120, height: 60)
+        let translated = FolioPDFView.translatedBounds(original, by: CGPoint(x: 1_000, y: 1_000), within: pageBounds)
+
+        XCTAssertEqual(translated.maxX, pageBounds.maxX, accuracy: 0.01)
+        XCTAssertEqual(translated.maxY, pageBounds.maxY, accuracy: 0.01)
+        XCTAssertEqual(translated.width, original.width, accuracy: 0.01)
+        XCTAssertEqual(translated.height, original.height, accuracy: 0.01)
+    }
+
+    func testMarkupColorMenuUpdatesState() throws {
+        let document = try makeEditorDocument(pageCount: 1)
+        let state = DocumentViewState(document: document)
+        let controller = NativeDocumentToolbarController(document: document, state: state)
+        let item = try XCTUnwrap(controller.makeToolbarItem(for: NativeDocumentToolbarController.annotationIdentifier))
+        let button = try XCTUnwrap(item.view as? NSPopUpButton)
+        let markupMenu = try XCTUnwrap(button.menu)
+        let colorItem = try XCTUnwrap(markupMenu.items.first(where: { $0.title == "Color" }))
+        let colorMenu = try XCTUnwrap(colorItem.submenu)
+        let redIndex = try XCTUnwrap(colorMenu.items.firstIndex(where: { $0.representedObject as? String == MarkupColor.red.rawValue }))
+
+        colorMenu.performActionForItem(at: redIndex)
+        XCTAssertEqual(state.markupColor, .red)
+    }
+
+    func testFolioPDFViewMovesAnnotationFromMouseDrag() throws {
+        let fixture = try makeAnnotationDragFixture()
+        let originalBounds = fixture.annotation.bounds
+        try sendAnnotationDrag(fixture, finish: .mouseUp)
+
+        XCTAssertEqual(fixture.annotation.bounds.origin.x, originalBounds.origin.x + 90, accuracy: 0.01)
+        XCTAssertEqual(fixture.annotation.bounds.origin.y, originalBounds.origin.y + 70, accuracy: 0.01)
+        XCTAssertTrue(fixture.document.isDocumentEdited)
+    }
+
+    func testFolioPDFViewCancelsAnnotationDragWithoutEditing() throws {
+        let fixture = try makeAnnotationDragFixture()
+        let originalBounds = fixture.annotation.bounds
+        try sendAnnotationDrag(fixture, finish: .cancel)
+
+        XCTAssertEqual(fixture.annotation.bounds, originalBounds)
+        XCTAssertFalse(fixture.document.isDocumentEdited)
+    }
+
+    func testFolioPDFViewRollsBackPreviewWhenDocumentRejectsMove() throws {
+        let fixture = try makeAnnotationDragFixture()
+        let originalBounds = fixture.annotation.bounds
+        try sendAnnotationDrag(fixture, finish: .mouseUp, beginOCRBeforeFinish: true)
+
+        XCTAssertEqual(fixture.annotation.bounds, originalBounds)
+        XCTAssertFalse(fixture.document.isDocumentEdited)
     }
 
     func testReorderPreservesPageIdentity() throws {
@@ -574,6 +676,89 @@ final class PDFEditorDocumentTests: XCTestCase {
         pdf.insert(page, at: 0)
         guard let data = pdf.dataRepresentation() else { throw FolioError.noPDFData }
         return data
+    }
+
+    private enum DragFinish {
+        case mouseUp
+        case cancel
+    }
+
+    private func makeAnnotationDragFixture() throws -> (
+        document: PDFEditorDocument,
+        annotation: PDFAnnotation,
+        view: FolioPDFView,
+        window: NSWindow,
+        start: CGPoint,
+        end: CGPoint
+    ) {
+        let document = try makeEditorDocument(pageCount: 1)
+        guard let page = document.pdfDocument?.page(at: 0) else { throw FolioError.unreadablePDF }
+        let annotation = PDFAnnotation(bounds: CGRect(x: 80, y: 120, width: 120, height: 60), forType: .ink, withProperties: nil)
+        page.addAnnotation(annotation)
+        document.markCurrentContentAsLoaded()
+
+        let view = FolioPDFView(frame: NSRect(x: 0, y: 0, width: 612, height: 792))
+        view.editorDocument = document
+        view.autoScales = false
+        view.scaleFactor = 1
+        view.document = document.pdfDocument
+        view.layoutDocumentView()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 612, height: 792), styleMask: [], backing: .buffered, defer: false)
+        window.contentView = view
+        window.displayIfNeeded()
+
+        let annotationCenter = CGPoint(x: annotation.bounds.midX, y: annotation.bounds.midY)
+        let start = view.convert(annotationCenter, from: page)
+        let end = CGPoint(x: start.x + 90, y: start.y + 70)
+        return (document, annotation, view, window, start, end)
+    }
+
+    private func sendAnnotationDrag(
+        _ fixture: (document: PDFEditorDocument, annotation: PDFAnnotation, view: FolioPDFView, window: NSWindow, start: CGPoint, end: CGPoint),
+        finish: DragFinish,
+        beginOCRBeforeFinish: Bool = false
+    ) throws {
+        let mouseDown = try makeMouseEvent(.leftMouseDown, at: fixture.start, in: fixture.view, window: fixture.window, number: 1)
+        let mouseDragged = try makeMouseEvent(.leftMouseDragged, at: fixture.end, in: fixture.view, window: fixture.window, number: 2)
+        fixture.view.mouseDown(with: mouseDown)
+        fixture.view.mouseDragged(with: mouseDragged)
+
+        if beginOCRBeforeFinish {
+            XCTAssertTrue(fixture.document.beginOCR())
+        }
+        defer {
+            if beginOCRBeforeFinish {
+                fixture.document.endOCR()
+            }
+        }
+
+        switch finish {
+        case .mouseUp:
+            let mouseUp = try makeMouseEvent(.leftMouseUp, at: fixture.end, in: fixture.view, window: fixture.window, number: 3)
+            fixture.view.mouseUp(with: mouseUp)
+        case .cancel:
+            fixture.view.cancelOperation(nil)
+        }
+    }
+
+    private func makeMouseEvent(
+        _ type: NSEvent.EventType,
+        at point: CGPoint,
+        in view: NSView,
+        window: NSWindow,
+        number: Int
+    ) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type,
+            location: view.convert(point, to: nil),
+            modifierFlags: [],
+            timestamp: TimeInterval(number) / 10,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: number,
+            clickCount: 1,
+            pressure: 1
+        ))
     }
 
     private func makePDFDocument(pageCount: Int) throws -> PDFDocument {

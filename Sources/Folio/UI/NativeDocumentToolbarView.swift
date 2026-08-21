@@ -29,6 +29,7 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
     private let navigationMenu = NSMenu(title: "Pages")
     private let zoomMenu = NSMenu(title: "Zoom")
     private let annotationMenu = NSMenu(title: "Annotate")
+    private let markupColorMenu = NSMenu(title: "Color")
     private let moreMenu = NSMenu(title: "More Actions")
     private let navigationGroup: NSStackView
     private let searchGroup: NSStackView
@@ -228,6 +229,16 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
         for tool in MarkupTool.allCases {
             addMenuItem(to: annotationMenu, title: tool.title, symbol: tool.symbolName, action: #selector(applyMarkup(_:)), value: tool.rawValue)
         }
+        annotationMenu.addItem(.separator())
+        markupColorMenu.autoenablesItems = false
+        addMenuHeader(to: markupColorMenu, title: "Color")
+        for color in MarkupColor.allCases {
+            let item = addMenuItem(to: markupColorMenu, title: color.title, action: #selector(selectMarkupColor(_:)), value: color.rawValue)
+            item.image = swatchImage(for: color.color)
+        }
+        let colorItem = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+        colorItem.submenu = markupColorMenu
+        annotationMenu.addItem(colorItem)
 
         moreMenu.autoenablesItems = false
         addMenuHeader(to: moreMenu, title: "More Actions")
@@ -252,7 +263,8 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
         menu.addItem(item)
     }
 
-    private func addMenuItem(to menu: NSMenu, title: String, symbol: String? = nil, action: Selector, value: String? = nil) {
+    @discardableResult
+    private func addMenuItem(to menu: NSMenu, title: String, symbol: String? = nil, action: Selector, value: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         if let symbol {
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
@@ -260,6 +272,21 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
         item.target = self
         item.representedObject = value
         menu.addItem(item)
+        return item
+    }
+
+    private func swatchImage(for color: NSColor) -> NSImage {
+        let image = NSImage(size: NSSize(width: 14, height: 14))
+        image.lockFocus()
+        let rect = NSRect(x: 1, y: 1, width: 12, height: 12)
+        color.setFill()
+        NSBezierPath(ovalIn: rect).fill()
+        NSColor.separatorColor.setStroke()
+        let border = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+        border.lineWidth = 1
+        border.stroke()
+        image.unlockFocus()
+        return image
     }
 
     private func refreshControls() {
@@ -312,6 +339,13 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
         case .custom: setMenuState(zoomMenu, matching: nil, allowedValues: ["fitWidth", "fitPage", "actualSize"])
         }
         for item in annotationMenu.items where item.action != nil { item.isEnabled = document.canAnnotate }
+        annotationMenu.items.first(where: { $0.title == "Color" })?.isEnabled = document.canAnnotate
+        for item in markupColorMenu.items where item.action != nil { item.isEnabled = document.canAnnotate }
+        setMenuState(
+            markupColorMenu,
+            matching: state.markupColor.rawValue,
+            allowedValues: Set(MarkupColor.allCases.map(\.rawValue))
+        )
         moreMenu.items.first(where: { $0.title == "Insert Pages from PDF…" })?.isEnabled = document.canEditPages
         if let recognize = moreMenu.items.first(where: { $0.title == "Recognize Text in Document…" }) {
             recognize.isEnabled = document.pdfDocument?.isLocked == false && !document.isOCRInProgress
@@ -411,6 +445,11 @@ final class NativeDocumentToolbarController: NSObject, NSTextFieldDelegate {
     @objc private func applyMarkup(_ sender: NSMenuItem) {
         guard let value = sender.representedObject as? String, let tool = MarkupTool(rawValue: value) else { return }
         state.applyMarkup(tool)
+    }
+    @objc private func selectMarkupColor(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String,
+              let color = MarkupColor(rawValue: value) else { return }
+        state.setMarkupColor(color)
     }
     @objc private func insertPages(_ sender: Any?) { state.insertPagesFromPDF() }
     @objc private func recognizeText(_ sender: Any?) { state.recognizeText() }

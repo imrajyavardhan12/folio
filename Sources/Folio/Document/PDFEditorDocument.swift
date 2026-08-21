@@ -736,6 +736,30 @@ final class PDFEditorDocument: NSDocument, ObservableObject {
         NotificationCenter.default.post(name: .folioDocumentContentDidChange, object: self)
     }
 
+    @discardableResult
+    func moveAnnotation(
+        _ annotation: PDFAnnotation,
+        on page: PDFPage,
+        from originalBounds: CGRect,
+        to bounds: CGRect,
+        expectedRevision: Int? = nil
+    ) -> Bool {
+        guard canAnnotate,
+              !isOCRInProgress,
+              expectedRevision.map({ $0 == revision }) ?? true,
+              let pdf = pdfDocument,
+              pdf.index(for: page) != NSNotFound,
+              page.annotations.contains(where: { $0 === annotation }),
+              originalBounds != bounds else {
+            return false
+        }
+        annotation.bounds = originalBounds
+        performMutation(named: "Move Annotation") {
+            annotation.bounds = bounds
+        }
+        return annotation.bounds == bounds
+    }
+
     private func restore(snapshot: Data, actionName: String, changeType: NSDocument.ChangeType) {
         guard let current = pdfDocument?.dataRepresentation(), let restored = PDFDocument(data: snapshot) else { return }
         let inverseChangeType: NSDocument.ChangeType = changeType == .changeUndone ? .changeRedone : .changeUndone

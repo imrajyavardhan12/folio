@@ -8,7 +8,7 @@ Folio is an early-stage open-source project. The core reader and document workfl
 - Continuous, single-page, and two-page reading modes with fit-width, fit-page, actual-size, zoom, page navigation, thumbnails, and outlines.
 - Asynchronous search with snippets, match navigation, selection, and stale-session protection.
 - Page insertion, extraction, reordering, rotation, duplication, and deletion with undo where exposed.
-- Highlight, underline, strikethrough, free-text, notes, and visual ink signatures.
+- Highlight, underline, strikethrough, free-text, notes, and visual ink signatures with a shared color palette and draggable markup placement.
 - Local PDFKit OCR with progress, cooperative cancellation, revision protection, and lifecycle guards.
 - Form filling through PDFKit widgets and the keyboard-accessible Form Fields inspector.
 - Password handling and permission-aware operation gating.

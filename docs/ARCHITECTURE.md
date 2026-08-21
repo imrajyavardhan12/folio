@@ -52,7 +52,7 @@ Rendering, search, page operations, serialization, and OCR run locally through A
 
 ## Native bridges and boundaries
 
-`PDFReaderRepresentable` embeds `PDFView` in SwiftUI. The native toolbar and menus are AppKit controls so standard Mac commands, accessibility roles, popup behavior, and window routing remain reliable. `FolioObjCBridge` contains only the Objective-C callback shim required by `NSDocument`.
+`PDFReaderRepresentable` embeds the `FolioPDFView`/`PDFView` bridge in SwiftUI. `FolioPDFView` hit-tests movable markup annotations in page coordinates, previews a drag, and commits one undoable document mutation on mouse-up. The native toolbar and menus are AppKit controls so standard Mac commands, accessibility roles, popup behavior, color selection, and window routing remain reliable. `FolioObjCBridge` contains only the Objective-C callback shim required by `NSDocument`.
 
 ## Explicit product boundaries
 

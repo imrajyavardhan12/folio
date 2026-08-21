@@ -7,7 +7,7 @@ struct PDFReaderRepresentable: NSViewRepresentable {
     @ObservedObject var state: DocumentViewState
 
     func makeNSView(context: Context) -> PDFView {
-        let view = PDFView(frame: .zero)
+        let view = FolioPDFView(frame: .zero)
         view.translatesAutoresizingMaskIntoConstraints = false
         state.connect(pdfView: view)
         return view
